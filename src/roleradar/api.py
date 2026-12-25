@@ -34,10 +34,11 @@ from roleradar.pay import PayReport, PayReports
 from roleradar.places import city_name, place_rank
 from roleradar.profile import from_resumes, with_default_sources, with_resume
 from roleradar.resume import load_resume
-from roleradar.schedule import RETRY_AFTER, Scheduler, is_due
+from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
 from roleradar.sources import Collected, adzuna_key
 from roleradar.sources.companies import INDIA
+from roleradar.sources.http import SourceError
 from roleradar.storage import connect
 from roleradar.workflow import (
     KNOWN_ERRORS,
@@ -131,8 +132,15 @@ class SettingsView(BaseModel):
     llm: str
     looks_up_pay: bool  # Claude Code is installed, or the Claude API is used.
     adzuna: bool  # Your free key is in .env.
-    email: Literal["not set up", "ready", "connected"]
-    email_problem: str | None
+
+
+class EmailView(BaseModel):
+    state: Literal["not set up", "ready", "connected"]
+    address: str | None  # The inbox that is read, or the one the agent asks for.
+    ask: bool  # Your permission is needed, and you have not said "Not now".
+    problem: str | None
+    last_checked: datetime | None
+    next_check: datetime | None
 
 
 class AnswersView(BaseModel):
@@ -172,7 +180,7 @@ class Services:
         self.runner = Runner(self.log)
         self.applications.close_attempts()
         self.gmail = Gmail(folder)
-        self.email_problem: str | None = None  # Why the last sign-in failed.
+        self.email_problem: str | None = None  # Why there is no permission: a failed sign-in, or Google ended it.
         self._stopping = threading.Event()
 
     # ----- Reading -----
@@ -241,6 +249,7 @@ class Services:
             raise HTTPException(409, "Add your resume first.")
         inputs = job_inputs(settings, resumes)
         sources = with_default_sources(settings.sources, inputs["preferences"].locations)
+        kind = "alerts" if find else "search"  # Reading an alert does not replace the daily search.
         find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
 
         def work(report: Report) -> tuple[str, str | None]:
@@ -250,7 +259,7 @@ class Services:
             self.start_applying()  # In its own run, at the same time as the salaries below.
             return f"{summary.describe()}{self.look_up_pay(settings.pay_lookups, report)}", None
 
-        return self.runner.start("search", title, work)
+        return self.runner.start(kind, title, work)
 
     def look_up_pay(self, limit: int, report: Report) -> str:
         """For your best jobs first, because the number of web searches is limited."""
@@ -261,12 +270,61 @@ class Services:
         found = look_up_pay(wanted, self.pay, finder, date.today(), self._stopping, report)
         return f" Found the salary of {found} of {len(wanted)} roles on the web." if wanted else ""
 
-    def start_updates(self) -> Run:
-        if not self.gmail.connected:
-            raise HTTPException(409, "Connect Gmail in Settings first.")
-        return self.runner.start(
-            "updates", "Check email for updates", lambda report: (read_updates(self.gmail, self.applications, report), None)
+    # ----- Email -----
+
+    def email_address(self) -> str | None:
+        """The address your applications are sent with: the one in your resume, unless you changed it."""
+        resumes = self.settings.resumes()
+        details = details_from(resumes[0]) if resumes else {}
+        return self.applications.answers().get("Email") or details.get("Email")
+
+    def email_view(self) -> EmailView:
+        settings, connected = self.app_settings(), self.gmail.connected
+        address = self.gmail.address or self.email_address()
+        _, checked = self.log.last("updates")
+        weekly = connected and settings.updates_every == "week"
+        return EmailView(
+            state="connected" if connected else "ready" if self.gmail.configured else "not set up",
+            address=address,
+            ask=settings.ask_for_email and not connected and address is not None,
+            problem=self.email_problem,
+            last_checked=checked,
+            next_check=checked + PERIODS["week"] if weekly and checked else None,
         )
+
+    def ask_for_email(self, ask: bool) -> None:
+        self.settings.save(self.app_settings().model_copy(update={"ask_for_email": ask}))
+
+    def finish_email_sign_in(self, state: str, code: str | None) -> None:
+        self.gmail.finish_sign_in(state, code)
+        self.email_problem = None
+        self.ask_for_email(True)  # So that you are asked again if Google ends the permission.
+        _, checked = self.log.last("updates")
+        if is_due(self.app_settings().updates_every, None, checked, datetime.now(UTC)):
+            self.start_updates()
+
+    def start_updates(self) -> Run:
+        """The weekly visit to your inbox. It reads news about your applications, and job alerts if you get any."""
+        if not self.gmail.connected:
+            raise HTTPException(409, "Allow the agent to read your email first, in Settings.")
+
+        def work(report: Report) -> tuple[str, str | None]:
+            try:
+                summary = read_updates(self.gmail, self.applications, report)
+                alerts = read_alerts(self.gmail.alerts())
+            except SourceError as error:
+                if not self.gmail.connected:
+                    self.email_problem = str(error)
+                raise
+            for problem in alerts.problems:
+                report("read job alerts", problem, None)
+            if alerts.jobs and self.settings.resumes():
+                self.start_search("Read job alerts from your email", lambda: Collected(jobs=alerts.jobs))
+            return summary, None
+
+        return self.runner.start("updates", "Check email for updates", work)
+
+    # ----- Applying -----
 
     def autopilot(self) -> Autopilot:
         settings, resumes, saved = self.app_settings(), self.settings.resumes(), self.applications.answers()
@@ -555,7 +613,7 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
 def _add_settings_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/settings")
     def settings() -> SettingsView:
-        resumes, gmail = services.settings.resumes(), services.gmail
+        resumes = services.settings.resumes()
         return SettingsView(
             settings=services.app_settings(),
             resumes=[_resume_info(resume, services) for resume in resumes],
@@ -563,14 +621,13 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
             llm=_provider(),
             looks_up_pay=_provider() == "anthropic" or find_claude_code() is not None,
             adzuna=adzuna_key() is not None,
-            email="connected" if gmail.connected else "ready" if gmail.configured else "not set up",
-            email_problem=services.email_problem,
         )
 
     @app.put("/api/settings")
     def save_settings(changed: AppSettings) -> SettingsView:
         before = services.app_settings()
-        services.settings.save(changed)
+        # Only your answer to the permission question changes that setting, not a page opened before it.
+        services.settings.save(changed.model_copy(update={"ask_for_email": before.ask_for_email}))
         looks_for_others = (before.preferences, before.scoring, before.sources) != (
             changed.preferences, changed.scoring, changed.sources,
         )  # fmt: skip
@@ -593,14 +650,34 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
 
     # ----- Email -----
 
+    @app.get("/api/email")
+    def email() -> EmailView:
+        return services.email_view()
+
+    @app.put("/api/email/client")
+    async def add_google_client(request: Request) -> EmailView:
+        """The file Google gives you in the one-time setup, sent as the request body."""
+        services.gmail.save_client(await _read_body(request))
+        services.email_problem = None
+        return services.email_view()
+
     @app.post("/api/email/connect")
     def connect_email(request: Request) -> SignIn:
+        address = services.email_address()
+        if address is None:
+            raise HTTPException(409, "Your resume shows no email address. Add it in Settings, under Your details.")
         services.email_problem = None
         # Google only sends people back to this exact form of address.
-        return SignIn(url=services.gmail.sign_in_url(f"http://127.0.0.1:{request.url.port or 80}"))
+        return SignIn(url=services.gmail.sign_in_url(f"http://127.0.0.1:{request.url.port or 80}", address))
+
+    @app.post("/api/email/decline")
+    def decline_email() -> EmailView:
+        services.ask_for_email(False)
+        return services.email_view()
 
     @app.post("/api/email/disconnect")
     def disconnect_email() -> Problems:
+        services.ask_for_email(False)
         if services.gmail.disconnect():
             return Problems(problems=[])
         return Problems(
@@ -613,11 +690,11 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
         if state is None:
             return _page()
         try:
-            services.gmail.finish_sign_in(state, code)
-            services.email_problem = None
+            services.finish_email_sign_in(state, code)
         except ConfigError as error:
             services.email_problem = str(error)
-        return RedirectResponse("/settings", 303)
+            return RedirectResponse("/settings#email", 303)
+        return RedirectResponse("/applications", 303)
 
 
 def _resume_info(resume: Resume, services: Services) -> ResumeInfo:

@@ -7,6 +7,7 @@ const INTAKE = ["collect", "remove_duplicates_and_expired", "shortlist"];
 const SCORING = ["extract", "find_evidence", "score", "recommend"];
 const STEPS: Record<string, string[]> = {
   search: [...INTAKE, ...SCORING],
+  alerts: [...INTAKE, ...SCORING],
   form: ["open form", "fill in form", "wait for you"],
 };
 const STATUS = { queued: "Waiting for its turn", running: "Running", done: "Finished", failed: "Failed" };
@@ -63,12 +64,12 @@ function RunView({ id }: { id: string }) {
         {STEPS[run.kind] && <StepList run={run} />}
         {run.status === "done" && (
           <div className="mt-5 flex flex-wrap gap-2">
-            {["search", "apply", "form"].includes(run.kind) && (
+            {["search", "alerts", "apply", "form"].includes(run.kind) && (
               <Link to="/" className={buttonStyle()}>
                 See your jobs
               </Link>
             )}
-            {run.kind !== "search" && (
+            {!["search", "alerts"].includes(run.kind) && (
               <Link to="/applications" className={buttonStyle()}>
                 See applied jobs
               </Link>
@@ -101,7 +102,7 @@ function StepList({ run }: { run: Run }) {
   const steps = STEPS[run.kind] ?? [];
   const last = run.events.at(-1);
   const position = last ? steps.indexOf(last.step) : -1;
-  const nextJob = run.kind === "search" && isActive(run) && position === steps.length - 1;
+  const nextJob = ["search", "alerts"].includes(run.kind) && isActive(run) && position === steps.length - 1;
   const doneUpTo = nextJob ? INTAKE.length - 1 : position;
   return (
     <ol className="mt-5 space-y-2">

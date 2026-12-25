@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, type Application, type State, STATES } from "../api";
-import { useAction, useApi, useStartRun } from "../hooks";
-import { Button, Empty, ErrorNote, Loading, Page, plural, Section, showDate, SourceLink } from "../ui";
+import { EmailPermission, EmailStatus } from "../email";
+import { useAction, useApi } from "../hooks";
+import { Button, daysSince, Empty, ErrorNote, Loading, Page, plural, Section, showDate, SourceLink } from "../ui";
 
 const NAMES: Record<State, string> = {
   applied: "Applied",
@@ -12,29 +13,24 @@ const NAMES: Record<State, string> = {
 };
 type Group = State | "all" | "quiet";
 const QUIET_DAYS = 14;
-const daysSince = (iso: string) => Math.floor((Date.now() - new Date(`${iso}T00:00`).getTime()) / 86_400_000);
 const isQuiet = (item: Application) => item.state === "applied" && daysSince(item.updated_on) >= QUIET_DAYS;
 const isDue = (item: Application) => Boolean(item.follow_up_on && daysSince(item.follow_up_on) >= 0);
 
 export function Applications() {
   const { data, error, reload } = useApi<Application[]>("/applications");
-  const updates = useStartRun();
   const [adding, setAdding] = useState(false);
   return (
     <Page
       title="Applied jobs"
       actions={
-        <>
-          <Button onClick={() => setAdding(!adding)} aria-expanded={adding}>
-            Add a job I applied to
-          </Button>
-          <Button kind="main" disabled={updates.busy} onClick={() => updates.start("/updates")}>
-            Check email for updates
-          </Button>
-        </>
+        <Button onClick={() => setAdding(!adding)} aria-expanded={adding}>
+          Add a job I applied to
+        </Button>
       }
     >
-      <ErrorNote>{error ?? updates.error}</ErrorNote>
+      <EmailPermission />
+      <EmailStatus />
+      <ErrorNote>{error}</ErrorNote>
       {adding && (
         <AddApplication
           onDone={() => {

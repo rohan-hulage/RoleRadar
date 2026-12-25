@@ -118,6 +118,15 @@ export const isActive = (run: Run) => run.status === "queued" || run.status === 
 export const WORK_MODES = ["remote", "hybrid", "onsite"] as const;
 export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
 export type Every = "day" | "week" | "never";
+export interface EmailView {
+  state: "not set up" | "ready" | "connected";
+  /** The inbox that is read, or the one the agent asks for. */
+  address: string | null;
+  ask: boolean;
+  problem: string | null;
+  last_checked: string | null;
+  next_check: string | null;
+}
 export interface Settings {
   preferences: {
     titles: string[];
@@ -135,7 +144,7 @@ export interface Settings {
     himalayas: boolean;
   } & Record<(typeof BOARDS)[number], Record<string, string>>;
   search_every: Every;
-  updates_every: Every;
+  updates_every: "week" | "never";
   apply_alone: boolean;
   apply_min_score: number;
   applications_per_day: number;
@@ -145,8 +154,6 @@ export interface SettingsView {
   settings: Settings;
   resumes: { name: string; lines: number; has_file: boolean }[];
   from_resume: { titles: string[]; locations: string[]; skills: string[] };
-  email: "not set up" | "ready" | "connected";
-  email_problem: string | null;
   llm: string;
   looks_up_pay: boolean;
   adzuna: boolean;

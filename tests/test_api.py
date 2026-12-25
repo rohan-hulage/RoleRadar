@@ -3,6 +3,7 @@
 import time
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,12 +13,14 @@ from roleradar.activity import Runner, RunLog
 from roleradar.api import create_app
 from roleradar.apply import ApplyError, ChromeMissing, Outcome, PageDidNotOpen
 from roleradar.llm import LLMError, MockLLM
+from roleradar.mail.gmail import SCOPE
 from roleradar.models import RawJob, Run
 from roleradar.pay import PayReport
 from roleradar.schedule import is_due
 from roleradar.sources import Collected
 from roleradar.storage import connect
 from tests.conftest import ROOT, sample_job
+from tests.test_mail import PASSED, FakeGoogle
 from tests.test_updates import mail
 
 BACKEND = (ROOT / "samples/resumes/maya_backend.docx").read_bytes()
@@ -356,7 +359,7 @@ def test_unsafe_links_and_unusable_emails_are_refused(client):
     assert client.post("/api/applications", json=bad).status_code == 422
     assert client.post("/api/emails", content=b"hello").status_code == 422
     assert client.post("/api/emails", content=b"x" * 5_000_001).status_code == 413
-    assert "Connect Gmail" in client.post("/api/updates").json()["detail"]
+    assert "Allow the agent" in client.post("/api/updates").json()["detail"]
 
 
 def test_your_own_details_replace_those_from_the_resume(ready):
@@ -417,8 +420,10 @@ def test_settings_saved_by_an_older_version_still_load(tmp_path, client):
     for name in ("search_every", "updates_every", "apply_alone", "apply_min_score", "pay_lookups"):
         del old[name]
     old["submit_alone"] = False
+    old["updates_every"] = "day"  # No longer offered: email is read once a week at most.
     old["sources"]["max_jobs_per_run"] = 20
-    assert client.put("/api/settings", json=old).json()["settings"]["sources"]["jobs_per_search"] == 100
+    new = client.put("/api/settings", json=old).json()["settings"]
+    assert (new["sources"]["jobs_per_search"], new["updates_every"]) == (100, "week")
 
 
 def test_resume_upload_list_and_delete(client, tmp_path):
@@ -454,16 +459,101 @@ def test_a_run_cut_off_by_a_restart_is_not_left_running(tmp_path, client):
     connection.close()
 
 
-def test_gmail_sign_in_starts_and_ends_safely(client, monkeypatch):
-    assert client.get("/api/settings").json()["email"] == "not set up"
-    assert "docs/EMAIL.md" in client.post("/api/email/connect").json()["detail"]
-    monkeypatch.setenv("ROLERADAR_GOOGLE_CLIENT_ID", "id")
-    monkeypatch.setenv("ROLERADAR_GOOGLE_CLIENT_SECRET", "test-secret")
-    assert client.post("/api/email/connect").json()["url"].startswith("https://accounts.google.com/")
-    back = client.get("/?state=made-up&code=x", follow_redirects=False)
-    assert (back.status_code, back.headers["location"]) == (303, "/settings")
-    settings = client.get("/api/settings").json()
-    assert settings["email"] == "ready" and "not started here" in settings["email_problem"]
+# ---------- Permission to read email ----------
+
+
+@pytest.fixture
+def google(ready, tmp_path, monkeypatch):
+    """Google's replies are pretended, and the one-time setup is done."""
+    fake = FakeGoogle(tmp_path)
+    ready.app.state.services.gmail = fake.gmail
+    ready.put("/api/email/client", content=b'{"installed": {"client_id": "id", "client_secret": "test-secret"}}')
+    return fake
+
+
+def allow(client):
+    url = client.post("/api/email/connect").json()["url"]
+    assert url.startswith("https://accounts.google.com/") and "login_hint=maya%40example.com" in url
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    return client.get(f"/?state={state}&code=x", follow_redirects=False)
+
+
+def wait_until_idle(client):
+    for _ in range(200):
+        runs = client.get("/api/runs").json()
+        if runs and all(run["status"] in ("done", "failed") for run in runs):
+            return runs
+        time.sleep(0.02)
+    raise AssertionError("the agent did not finish")
+
+
+def test_the_agent_asks_before_reading_the_inbox_in_your_resume(client):
+    assert client.get("/api/email").json()["ask"] is False  # No resume, so no address.
+    assert "shows no email address" in client.post("/api/email/connect").json()["detail"]
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    asked = client.get("/api/email").json()
+    assert (asked["state"], asked["address"], asked["ask"]) == ("not set up", "maya@example.com", True)
+    assert "one-time setup" in client.post("/api/email/connect").json()["detail"]
+    opened_before = client.get("/api/settings").json()["settings"]
+    assert client.post("/api/email/decline").json()["ask"] is False
+    client.put("/api/settings", json=opened_before)  # Saving other settings does not bring the question back.
+    assert client.get("/api/email").json()["ask"] is False
+
+
+def test_after_you_allow_it_email_is_read_once_a_week_only(ready, google):
+    rejection = mail("Your application to Python Developer at Oakrill Tech", "Unfortunately, we will not be moving "
+                     "forward with your application.")  # fmt: skip
+    google.inbox = [rejection]
+    back = allow(ready)
+    assert (back.status_code, back.headers["location"]) == (303, "/applications")
+    [first] = wait_until_idle(ready)
+    assert (first["kind"], first["summary"]) == ("updates", "Read 1 new emails and updated 1 applications.")
+    [application] = ready.get("/api/applications").json()
+    assert (application["company"], application["state"], application["from_email"]) == ("Oakrill Tech", "rejected", True)
+
+    view = ready.get("/api/email").json()
+    last, following = (datetime.fromisoformat(view[name]) for name in ("last_checked", "next_check"))
+    assert view["state"] == "connected" and not view["ask"] and following - last == timedelta(days=7)
+    requests = len(google.requests)
+    search(ready)  # The daily search does not open your email.
+    ready.app.state.services.start_due_work()
+    wait_until_idle(ready)
+    assert len(google.requests) == requests and google.times_opened() == 1
+
+
+def test_the_weekly_visit_also_brings_jobs_from_your_alerts(ready, google):
+    google.inbox = [PASSED + ALERT]
+    allow(ready)
+    runs = wait_until_idle(ready)
+    assert {run["kind"] for run in runs} >= {"updates", "alerts"}
+    assert "LinkedIn" in {job["source"] for job in ready.get("/api/jobs").json()["jobs"]}
+    started, _ = ready.app.state.services.log.last("search")
+    assert started is None  # So the daily search still runs today.
+
+
+def test_the_agent_asks_again_when_google_ends_the_permission(ready, google):
+    allow(ready)
+    wait_until_idle(ready)
+    google.token_reply = (400, {"error": "invalid_grant"})
+    assert finish(ready, ready.post("/api/updates"))["status"] == "failed"
+    view = ready.get("/api/email").json()
+    assert (view["state"], view["ask"]) == ("ready", True) and "Allow it again" in view["problem"]
+    google.token_reply = (200, {"access_token": "a", "refresh_token": "r", "scope": SCOPE})
+    allow(ready)
+    assert ready.get("/api/email").json()["problem"] is None
+    ready.post("/api/email/disconnect")
+    view = ready.get("/api/email").json()
+    assert (view["state"], view["ask"]) == ("ready", False)  # You stopped it, so it does not ask.
+
+
+def test_sign_ins_that_go_wrong_are_explained(ready, google):
+    back = ready.get("/?state=made-up&code=x", follow_redirects=False)
+    assert (back.status_code, back.headers["location"]) == (303, "/settings#email")
+    assert "not started here" in ready.get("/api/email").json()["problem"]
+    google.address = "someone.else@example.com"
+    assert allow(ready).headers["location"] == "/settings#email"
+    assert "asked for maya@example.com" in ready.get("/api/email").json()["problem"]
+    assert ready.get("/api/email").json()["state"] == "ready" and google.times_opened() == 0
 
 
 def test_old_jobs_are_left_out(ready):

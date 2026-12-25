@@ -11,7 +11,7 @@ import pytest
 from roleradar.config import ConfigError
 from roleradar.mail import Gmail, read_alert, read_alerts
 from roleradar.mail.alerts import is_genuine
-from roleradar.mail.gmail import SCOPE
+from roleradar.mail.gmail import SCOPE, _inbox
 from roleradar.sources import SourceError
 from tests.conftest import ROOT
 
@@ -44,6 +44,20 @@ def test_naukri_alert_keeps_experience_pay_and_skills():
     assert (first.title, first.company, first.place) == ("Backend Engineer", "Fernlight Systems", "Bengaluru")
     assert first.text.endswith("4-7 Yrs\n25-35 Lacs PA\nPython, FastAPI, PostgreSQL, Kafka")
     assert (second.company, second.place) == ("Oakrill Tech", "Pune")
+
+
+def test_naukri_alert_with_ratings_and_cut_off_names():
+    def card(link, *lines):
+        address = f"https://www.naukri.com/jd/job-listings-{link}?uid=SECRET"
+        return "".join(f'<a href="{address}"><p>{line}</p></a>' for line in lines)
+
+    body = card("aws-engineer-oakrill-technologies-pune-chennai-2-to-5-years-231125000001", "AWS Engineer", "Oakrill Tec...",
+                "3.8", "Pune, Chen...")  # fmt: skip
+    body += card("cloud-engineer-fernlight-hyderabad-1-to-3-years-231125000002", "Cloud Engineer", "Fernlight", "Hybrid - Hyderabad")
+    first, second = read_alert(alert(body, "naukrialerts@naukri.com"))
+    assert (first.title, first.company, first.place) == ("AWS Engineer", "Oakrill Tec...", "Pune, Chen...")
+    assert (second.title, second.company, second.place) == ("Cloud Engineer", "Fernlight", "Hybrid - Hyderabad")
+    assert first.url.startswith("https://www.naukri.com/job-listings-aws-engineer-") and "3.8" not in first.text
 
 
 @pytest.mark.parametrize("message", [LINKEDIN, NAUKRI])
@@ -108,6 +122,26 @@ def test_alerts_from_other_indian_sites_give_jobs_with_clean_links(sender, link,
     assert (job.source, job.url, job.title, job.company, job.place) == (source, url, "Cloud Engineer", "Acme", "Pune")
 
 
+def test_a_single_job_from_indeed_is_read_without_its_tracking_link():
+    body = (
+        "<p>Hi Maya,</p><h2>AWS Engineer</h2><p>Oakrill Tech, Inc. · Remote</p><p>₹2,40,000 a month</p>"
+        '<a href="https://cts.indeed.com/v3/SECRET">View job</a><p>This is a bad match</p><p>Job details:</p><p>Full-time</p>'
+        "<p>Job description preview:</p><p>Terraform and AWS</p><p>View full job description</p>"
+        "<p>Keep your profile up to date:</p><p>Minimum base pay</p>"
+    )
+    subject = "AWS Engineer @ Oakrill Tech, Inc."
+    message = alert(body, "Indeed <donotreply@match.indeed.com>").replace(b"\n", f"\nSubject: {subject}\n".encode(), 1)
+    [job] = read_alert(message)
+    assert (job.source, job.title, job.company, job.place) == ("Indeed", "AWS Engineer", "Oakrill Tech, Inc.", "Remote")
+    assert job.url == "https://in.indeed.com/jobs?q=AWS+Engineer+Oakrill+Tech%2C+Inc." and job.partial
+    assert job.text.endswith("₹2,40,000 a month\nFull-time\nTerraform and AWS") and "SECRET" not in job.model_dump_json()
+
+
+def test_a_confirmation_from_indeed_is_not_an_unreadable_alert():
+    found = read_alerts([alert("<p>Application submitted</p>", "Indeed Apply <indeedapply@indeed.com>")])
+    assert not found.jobs and not found.problems
+
+
 @pytest.mark.parametrize(
     ("headers", "genuine"),
     [
@@ -136,6 +170,7 @@ class FakeGoogle:
         self.requests, self.token_reply = [], (200, {"access_token": "a", "refresh_token": "r", "scope": SCOPE})
         self.inbox = [PASSED + LINKEDIN, LINKEDIN]  # The second was not verified by Gmail.
         self.message_status = 200
+        self.address = "maya@example.com"  # The account chosen on Google's page.
         self.gmail = Gmail(folder, httpx2.MockTransport(self.answer))
         self.token_file = folder / "gmail_token.json"
 
@@ -145,6 +180,8 @@ class FakeGoogle:
             return httpx2.Response(self.token_reply[0], json=self.token_reply[1])
         if request.url.path == "/revoke":
             return httpx2.Response(200)
+        if request.url.path.endswith("/profile"):
+            return httpx2.Response(self.message_status, json={"emailAddress": self.address})
         if request.url.path.endswith("/messages"):
             listed = {"messages": [{"id": str(i)} for i in range(len(self.inbox))]} if self.inbox else {}
             return httpx2.Response(self.message_status, json=listed)
@@ -152,17 +189,56 @@ class FakeGoogle:
         return httpx2.Response(200, json={"raw": raw})
 
     def connect(self):
-        query = parse_qs(urlsplit(self.gmail.sign_in_url("http://127.0.0.1:8000")).query)
+        query = parse_qs(urlsplit(self.gmail.sign_in_url("http://127.0.0.1:8000", "maya@example.com")).query)
         self.gmail.finish_sign_in(query["state"][0], "code")
         return query
+
+    def times_opened(self):
+        """How often the inbox was searched for news about applications."""
+        searched = [r.url.params.get("q", "") for r in self.requests if r.url.path.endswith("/messages")]
+        return sum("subject:application" in query for query in searched)
 
 
 def test_sign_in_asks_for_read_only_access_and_keeps_the_token_private(google):
     query = google.connect()
     assert query["scope"] == ["https://www.googleapis.com/auth/gmail.readonly"]
-    assert google.gmail.connected
+    assert query["login_hint"] == ["maya@example.com"]
+    assert google.gmail.connected and google.gmail.address == "maya@example.com"
     assert stat.S_IMODE(google.token_file.stat().st_mode) == 0o600
-    assert json.loads(google.token_file.read_text()) == {"refresh_token": "r"}
+    assert json.loads(google.token_file.read_text()) == {"refresh_token": "r", "address": "maya@example.com"}
+
+
+def test_only_the_inbox_you_were_asked_about_is_read(google):
+    google.address = "someone.else@example.com"
+    with pytest.raises(ConfigError, match="asked for maya@example.com. No email was read"):
+        google.connect()
+    assert not google.gmail.connected
+    assert [r.url.path for r in google.requests] == ["/token", "/gmail/v1/users/me/profile", "/revoke"]
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("Maya.Rao@gmail.com", "mayarao+jobs@googlemail.com", True),
+        ("Maya@example.com", "maya@example.com", True),
+        ("maya.rao@example.com", "mayarao@example.com", False),  # Dots count outside Gmail.
+        ("maya@gmail.com", "maya@example.com", False),
+    ],
+)
+def test_other_spellings_of_the_same_inbox_are_known(one, other, same):
+    assert (_inbox(one) == _inbox(other)) is same
+
+
+def test_the_file_from_google_is_all_the_setup_needs(google, tmp_path, monkeypatch):
+    monkeypatch.delenv("ROLERADAR_GOOGLE_CLIENT_SECRET")
+    assert not google.gmail.configured
+    for wrong in (b"hello", b"[]", b'{"web": {"client_id": "id", "client_secret": "s"}}', b'{"installed": {}}'):
+        with pytest.raises(ConfigError, match="Desktop app"):
+            google.gmail.save_client(wrong)
+    google.gmail.save_client(b'{"installed": {"client_id": "from-file", "client_secret": "s", "project_id": "p"}}')
+    assert stat.S_IMODE((tmp_path / "google_client.json").stat().st_mode) == 0o600
+    assert google.connect()["client_id"] == ["from-file"]
+    assert google.gmail.connected
 
 
 def test_only_verified_alerts_are_returned_and_nothing_is_changed(google):
@@ -170,7 +246,7 @@ def test_only_verified_alerts_are_returned_and_nothing_is_changed(google):
     assert google.gmail.alerts() == [PASSED + LINKEDIN]
     mail = [r for r in google.requests if r.url.host == "gmail.googleapis.com"]
     assert {r.method for r in mail} == {"GET"}
-    query = mail[0].url.params["q"]
+    query = mail[1].url.params["q"]  # After the check of which account it is.
     assert query.startswith("from:(jobalerts-noreply@linkedin.com OR naukri.com OR indeed.com") and "newer_than:14d" in query
 
 
@@ -190,7 +266,7 @@ def test_an_empty_inbox_is_fine(google):
 def test_a_sign_in_that_was_not_started_here_is_refused(google):
     with pytest.raises(ConfigError, match="not started here"):
         google.gmail.finish_sign_in("made-up", "code")
-    google.gmail.sign_in_url("http://127.0.0.1:8000")
+    google.gmail.sign_in_url("http://127.0.0.1:8000", "maya@example.com")
     with pytest.raises(ConfigError, match="not started here"):
         google.gmail.finish_sign_in("wrong", "code")
     assert not google.gmail.connected and not google.requests
@@ -200,7 +276,7 @@ def test_a_sign_in_that_was_not_started_here_is_refused(google):
     ("reply", "message"),
     [
         ((200, {"access_token": "a", "refresh_token": "r", "scope": "openid"}), "not allowed"),
-        ((401, {"error": "invalid_client"}), "does not accept the client ID"),
+        ((401, {"error": "invalid_client"}), "does not accept the file"),
         ((500, {}), "HTTP 500"),
     ],
 )
@@ -217,8 +293,9 @@ def test_ended_access_and_gmail_errors_are_explained(google):
     with pytest.raises(SourceError, match="Gmail API is turned on"):
         google.gmail.alerts()
     google.token_reply = (400, {"error": "invalid_grant"})
-    with pytest.raises(SourceError, match="connect Gmail again"):
+    with pytest.raises(SourceError, match="Allow it again"):
         google.gmail.alerts()
+    assert not google.gmail.connected  # So the agent asks you again.
 
 
 def test_disconnect_forgets_the_token_and_tells_google(google):
@@ -227,7 +304,14 @@ def test_disconnect_forgets_the_token_and_tells_google(google):
     assert not google.token_file.exists() and google.requests[-1].url.path == "/revoke"
 
 
+def test_a_damaged_connection_can_be_removed(google):
+    google.connect()
+    google.token_file.write_text("{")
+    assert google.gmail.disconnect() is False  # Google could not be told.
+    assert not google.gmail.connected
+
+
 def test_setup_is_needed_before_connecting(tmp_path, monkeypatch):
     monkeypatch.delenv("ROLERADAR_GOOGLE_CLIENT_ID", raising=False)
-    with pytest.raises(ConfigError, match="docs/EMAIL.md"):
-        Gmail(tmp_path).sign_in_url("http://127.0.0.1:8000")
+    with pytest.raises(ConfigError, match="one-time setup"):
+        Gmail(tmp_path).sign_in_url("http://127.0.0.1:8000", "maya@example.com")

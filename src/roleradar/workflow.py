@@ -16,7 +16,7 @@ from roleradar.config import ConfigError
 from roleradar.graph import build_intake_graph, build_job_graph, inputs_id, match_from
 from roleradar.intake import clean_url, job_id
 from roleradar.llm import LLM, LLMError, PayFinder
-from roleradar.mail import Gmail, read_alerts, read_update
+from roleradar.mail import Gmail, read_update
 from roleradar.matches import Matches
 from roleradar.models import JobState, Match, Preferences, RawJob, Resume, SourcesConfig
 from roleradar.pay import PayReports
@@ -149,15 +149,8 @@ def role_key(title: str | None, company: str | None) -> tuple[str, str] | None:
 
 
 def find_jobs(sources: SourcesConfig, preferences: Preferences, folder: Path) -> Collected:
-    """Every source. Alerts come last, so a full description wins over an alert for the same role."""
-    found, gmail = collect_jobs(sources, folder / "cache", preferences), Gmail(folder)
-    if gmail.connected:
-        try:
-            alerts = read_alerts(gmail.alerts())
-            found = Collected(jobs=found.jobs + alerts.jobs, problems=found.problems + alerts.problems)
-        except SourceError as error:
-            found.problems.append(f"Email: {error}")
-    return found
+    """Every source except your email, which is read only once a week."""
+    return collect_jobs(sources, folder / "cache", preferences)
 
 
 # ---------- What jobs pay ----------

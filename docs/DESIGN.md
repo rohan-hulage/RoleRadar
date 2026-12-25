@@ -14,7 +14,7 @@ flowchart LR
     Y -->|you send it| T
     F --> P[Salary search on the web, with Claude]
     P --> J
-    M[Gmail, read-only, every week] -->|received, interview, offer, rejected| T
+    M[Your Gmail, read-only, once a week, if you allow it] -->|received, interview, offer, rejected| T
     M -->|Alerts from Naukri, LinkedIn and others| F
 ```
 
@@ -106,8 +106,12 @@ applications at the company and the role is not named, nothing changes and the l
 
 ## Regular work
 
-While the app is open it searches every day and reads application emails every week. Work it missed while closed
-starts when it opens. After a failure it waits 6 hours. Both can be changed in Settings.
+While the app is open it searches for jobs every day. Work it missed while closed starts when it opens. After a failure
+it waits 6 hours.
+
+It opens your email once a week, for application news and job alerts together, and never during the daily search. It
+asks first, and reads only the inbox of the address your applications are sent with. If Google ends the permission, it
+asks again. You can turn each of these off in Settings. See [EMAIL.md](EMAIL.md).
 
 ## Scoring
 
@@ -136,7 +140,8 @@ If less than half of the score rests on stated facts, the verdict is
 ## Storage
 
 Everything is in `data/`, which git ignores: `jobs.db`, `applications.db` (with your saved answers), `app.db`
-(settings, resume text, activity), `progress.db` (LangGraph), `resumes/` (your files) and `gmail_token.json`.
+(settings, resume text, activity), `progress.db` (LangGraph), `resumes/` (your files), and `gmail_token.json` and
+`google_client.json` (the permission to read your email).
 
 ## Trust boundaries
 
@@ -149,5 +154,6 @@ Everything is in `data/`, which git ignores: `jobs.db`, `applications.db` (with 
 | Sending the same application twice | Each attempt is saved before Submit is pressed, also if the app is closed halfway |
 | A made-up salary | Dropped unless its numbers, quote and link are in the search results. The source is linked |
 | A form on an unknown site | The agent opens only Greenhouse, Lever and Ashby addresses |
+| Another inbox is read by mistake | The account chosen on Google's page must be the one that was asked for |
 | An email with a false status | The sentence behind it is shown, and you can change the status |
 | Another website uses the local app | Requests from other addresses are refused. There is no login, so it listens on this computer only |

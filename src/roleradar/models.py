@@ -226,7 +226,7 @@ class Run(BaseModel):
     """One piece of agent work, shown on the activity screen."""
 
     run_id: str
-    kind: str  # search, apply, form, updates or email
+    kind: str  # search, alerts, apply, form, updates or email
     title: str
     status: Literal["queued", "running", "done", "failed"]
     summary: str = ""

@@ -11,11 +11,11 @@ from collections import Counter
 from email.message import EmailMessage
 from email.utils import parseaddr
 from html.parser import HTMLParser
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 
 from roleradar.models import RawJob
 from roleradar.sources import Collected
-from roleradar.sources.boards import labelled_job
+from roleradar.sources.boards import html_to_text, labelled_job
 
 # Sender address, or a domain with its subdomains -> the name shown to the user.
 SENDERS = {
@@ -32,13 +32,15 @@ SENDERS = {
     "wellfound.com": "Wellfound",
 }
 MAX_CARD_LINES = 8
+_CONFIRMATIONS = "indeedapply@indeed.com"  # Says that you applied, so it holds no new jobs.
+_SUGGESTIONS = "@match.indeed.com"
 
 # How each site writes the address of one job, and the public address made from it.
 _JOB_LINKS = [
     (re.compile(rf"https?://(?:[\w-]+\.)?{pattern}", re.IGNORECASE), address)
     for pattern, address in (
         (r"linkedin\.com/(?:comm/)?jobs/view/(?:[\w%-]*-)?(\d{6,})", "https://www.linkedin.com/jobs/view/{}"),
-        (r"naukri\.com/(job-listings-[\w-]*\d{6,})", "https://www.naukri.com/{}"),
+        (r"naukri\.com/(?:jd/)?(job-listings-[\w-]*\d{6,})", "https://www.naukri.com/{}"),
         (r"indeed\.com/[^\s\"<>]*?[?&]jk=([0-9a-f]{16})\b", "https://in.indeed.com/viewjob?jk={}"),
         (r"cutshort\.io/job/([\w-]+-\w{8})\b", "https://cutshort.io/job/{}"),
         (r"instahyre\.com/(job-\d+[\w-]*)", "https://www.instahyre.com/{}/"),
@@ -52,7 +54,7 @@ _JOB_LINKS = [
 _NOISE = re.compile(
     r"^(?:view(?: this)?(?: job| details)?|(?:easy )?apply(?: now)?|save|new|promoted|actively (?:recruiting|hiring)"
     r"|be an early applicant|fast growing|posted .*|(?:just|few) .* ago|\d+\+? .* ago|\d+\+? (?:connections?|applicants?"
-    r"|(?:school|company) alum\w*).*|\W*)$",
+    r"|(?:school|company) alum\w*).*|\d\.\d|\W*)$",
     re.IGNORECASE,
 )
 _FOOTER = re.compile(
@@ -66,13 +68,16 @@ def read_alerts(messages: list[bytes]) -> Collected:
     """Sites also send other email, so a site is only a problem if none of its emails holds a job."""
     found, emails, readable = Collected(), Counter(), set()
     for message in messages:
-        source = _source(email.message_from_bytes(message, policy=email.policy.default)) or "an unknown sender"
+        parsed = email.message_from_bytes(message, policy=email.policy.default)
+        if _address(parsed) == _CONFIRMATIONS:
+            continue
+        source = _source(parsed) or "an unknown sender"
         emails[source] += 1
         if jobs := read_alert(message):
             found.jobs += jobs
             readable.add(source)
     found.problems += [
-        f"Email: could not read any jobs in the {count} emails from {source}. Their layout may be different."
+        f"Email: found no jobs in the {count} emails from {source}. They may be other news, or have a new layout."
         for source, count in emails.items()
         if source not in readable
     ]
@@ -87,8 +92,11 @@ def read_alert(message: bytes) -> list[RawJob]:
     if body is None:
         return []
     try:
+        markup = body.get_content()
+        if _address(parsed).endswith(_SUGGESTIONS):
+            return _suggestion(str(parsed["Subject"] or ""), markup)
         reader = _CardReader()
-        reader.feed(body.get_content())
+        reader.feed(markup)
         reader.close()
     except (LookupError, ValueError):  # A character set that does not exist, or a broken part.
         return []
@@ -104,9 +112,39 @@ def is_genuine(message: bytes) -> bool:
     return result.strip().lower().startswith("mx.google.com") and bool(re.search(r"\bdmarc=pass\b", result, re.IGNORECASE))
 
 
-def _source(message: EmailMessage) -> str | None:
+def _suggestion(subject: str, markup: str) -> list[RawJob]:
+    """Indeed also sends one job at a time, as "Title @ Company". Its links only hold codes that identify you.
+
+    So the job's address is a search on Indeed for the same title and company.
+    """
+    title, at, company = subject.rpartition(" @ ")
+    lines = [_visible(line) for line in html_to_text(markup).splitlines()]
+    start = next((i for i, line in enumerate(lines) if at and line.startswith(f"{company} · ")), None)
+    if start is None:
+        return []
+    details = lines[start + 1 :]
+    # After the job come notes about your own profile there.
+    end = next((i for i, line in enumerate(details) if line.startswith(("View full job", "Learn more", "Keep your profile"))), 0)
+    skip = re.compile(r"This is a bad match|Meets your minimum.*|Job (?:details|description preview):", re.IGNORECASE)
+    kept = [line for line in details[:end] if line and not _NOISE.match(line) and not skip.fullmatch(line)]
+    job = labelled_job(
+        source="Indeed",
+        url="https://in.indeed.com/jobs?" + urlencode({"q": f"{title} {company}"}),
+        title=title,
+        company=company,
+        places=[lines[start].partition(" · ")[2]],
+        body="\n".join(kept),
+    )
+    return [job.model_copy(update={"partial": True})]
+
+
+def _address(message: EmailMessage) -> str:
     senders = message.get_all("From") or []
-    address = parseaddr(str(senders[0]))[1].lower() if len(senders) == 1 else ""
+    return parseaddr(str(senders[0]))[1].lower() if len(senders) == 1 else ""
+
+
+def _source(message: EmailMessage) -> str | None:
+    address = _address(message)
     domain = address.rpartition("@")[2]
     return next((name for sender, name in SENDERS.items() if address == sender or f".{domain}".endswith(f".{sender}")), None)
 
@@ -154,7 +192,7 @@ class _CardReader(HTMLParser):
         self._end_line()
 
     def _end_line(self) -> None:
-        line, self._line = " ".join(re.sub(r"[\u200b-\u200f\u034f\ufeff\u00ad]", "", self._line).split()), ""
+        line, self._line = _visible(self._line), ""
         if _FOOTER.search(line):
             self._current = None
         if not line or self._current is None or _NOISE.match(line):
@@ -162,6 +200,10 @@ class _CardReader(HTMLParser):
         card = self.cards[self._current]
         if line not in card and len(card) < MAX_CARD_LINES:
             card.append(line)
+
+
+def _visible(line: str) -> str:
+    return " ".join(re.sub(r"[\u200b-\u200f\u034f\ufeff\u00ad]", "", line).split())
 
 
 def _job(source: str, url: str, lines: list[str]) -> RawJob | None:
@@ -188,8 +230,11 @@ def _company_and_place(url: str, title: str, lines: list[str]) -> tuple[str | No
     found: list[str | None] = [None, None]
     for index in range(2):
         for line in lines:
-            if (slug := _slug(line)) and f"{rest}-".startswith(f"{slug}-"):
-                found[index], rest = line, rest.removeprefix(slug).strip("-")
+            # A long name is cut off, as in "Oakrill Tec...", so its last word does not count.
+            slug = _slug(line.rpartition(" ")[0] if line.endswith("...") else line.removeprefix("Hybrid - "))
+            before, match, after = f"-{rest}-".partition(f"-{slug}-") if slug else ("", "", "")
+            if match and (index or not before):  # The end of a cut-off company can stand before the place.
+                found[index], rest = line, after.strip("-")
                 break
     return found[0], found[1]
 

@@ -19,7 +19,8 @@ It is set up mainly for jobs in India, and remote jobs.
 - **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.
   Where it can, it opens the form with your details filled in, and you press Submit.
 - **Looks up salaries** on the web when a posting leaves them out, with a link to the source. This needs Claude.
-- **Tracks applications** by date and status. With read-only Gmail access, it updates them from the emails you get.
+- **Tracks applications** by date and status. If you allow it, it reads the Gmail inbox of the address in your resume once
+  a week, and updates the status from the emails you got.
 
 ## Run it
 
@@ -80,7 +81,8 @@ Without Claude, jobs are read with simple rules, so scores are rougher.
   the agent never answers one.
 - It never signs in to job sites, asks for a job site password, or messages recruiters.
 - It answers a form only from your resume and answers you saved. It does not guess.
-- Adzuna and the job alert emails have been tested only with made-up data.
+- Adzuna has been tested only with made-up data. Reading email was tried on one real Gmail inbox. It uses fixed rules, so an
+  email with unusual wording can be missed.
 - A salary found on the web is an estimate, often for a similar role.
 
 ## Your data
@@ -90,6 +92,7 @@ login, so it accepts connections from your computer only. These things leave it:
 
 - **Job searches:** your job titles, country and level, to Himalayas and Adzuna only.
 - **Applications:** your resume, contact details and saved answers, to the company you apply to.
+- **Gmail, if you allow it:** requests to read your own inbox, to Google only.
 - **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. Never your resume.
 
 ## Development

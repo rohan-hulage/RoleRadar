@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from roleradar.config import load_preferences, load_scoring, load_sources
 from roleradar.models import JobState, Preferences, Resume, ScoringConfig, SourcesConfig
@@ -17,12 +17,19 @@ class AppSettings(BaseModel):
     scoring: ScoringConfig
     sources: SourcesConfig
     search_every: Literal["day", "week", "never"] = "day"
-    updates_every: Literal["day", "week", "never"] = "week"
+    updates_every: Literal["week", "never"] = "week"  # Your email is never opened more often, unless you ask.
+    ask_for_email: bool = True  # False after you answer "Not now" or disconnect.
     # The agent applies by itself where a form needs no account and nothing else from you.
     apply_alone: bool = True
     apply_min_score: float = Field(default=60, ge=0, le=100)
     applications_per_day: int = Field(default=50, ge=1, le=200)
     pay_lookups: int = Field(default=40, ge=0, le=100)  # Web searches for salaries, per job search.
+
+    @field_validator("updates_every", mode="before")
+    @classmethod
+    def _not_daily(cls, value: str) -> str:
+        """Older versions could also check email every day."""
+        return "week" if value == "day" else value
 
 
 class SettingsStore(Store):

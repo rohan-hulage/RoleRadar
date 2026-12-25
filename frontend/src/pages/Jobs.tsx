@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { api, type AnswersView, isActive, type Job, type JobsView, type Run } from "../api";
+import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Button, buttonStyle, Empty, ErrorNote, Loading, Notice, Page, plural, Section, showDate, SourceLink } from "../ui";
 
@@ -8,7 +9,7 @@ export function Jobs() {
   const { data, error, reload } = useApi<JobsView>("/jobs");
   const runs = useApi<Run[]>("/runs", (list) => list.some(isActive));
   const search = useStartRun();
-  const active = runs.data?.filter((run) => isActive(run) && ["search", "apply"].includes(run.kind)) ?? [];
+  const active = runs.data?.filter((run) => isActive(run) && ["search", "alerts", "apply"].includes(run.kind)) ?? [];
   const last = runs.data?.find((run) => run.kind === "search" && run.status === "done");
   return (
     <Page
@@ -41,6 +42,8 @@ export function Jobs() {
           </Link>
         </p>
       )}
+      <EmailNews />
+      <EmailPermission />
       {data?.missing_files.map((name) => (
         <Notice key={name}>
           Forms need your resume file, but only the text of {name} was kept. The agent cannot apply or fill in forms for{" "}
@@ -53,7 +56,7 @@ export function Jobs() {
       ))}
       {active.map((run) => (
         <Notice key={run.run_id}>
-          {run.kind === "search" ? "The agent is looking for jobs." : "The agent is applying to jobs."}{" "}
+          {run.kind === "apply" ? "The agent is applying to jobs." : "The agent is looking for jobs."}{" "}
           <Link to={`/activity/${run.run_id}`} className="underline underline-offset-2">
             Watch it work
           </Link>

@@ -165,6 +165,9 @@ class Applications(Store):
                 return None, f"Already listed: {role}."
             return None, f"{update.company} wrote '{update.quote}', but you have {len(same)} applications there. Check it."
         [current] = same
+        if update.state == current.state == "interview" and update.received >= current.updated_on:
+            changes = {"updated_on": update.received, "note": update.quote, "from_email": True}
+            return self.save(current.model_copy(update=changes)), f"New interview email for {role}."
         later = _PROGRESS.index(update.state) > _PROGRESS.index(current.state)
         if not later or update.received < (current.applied_on or update.received) or current.state == "rejected":
             return None, f"Nothing new for {role}."
@@ -179,7 +182,7 @@ def new_id() -> str:
 
 
 def same_company(one: str, other: str) -> bool:
-    first, second = _company_words(one), _company_words(other)
+    first, second = "".join(_company_words(one)), "".join(_company_words(other))  # "Bluefinch" is "Blue Finch".
     return bool(first) and first == second
 
 

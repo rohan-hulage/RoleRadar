@@ -1,6 +1,6 @@
 # Email
 
-RoleRadar reads two kinds of email:
+Once a week, if you allow it, RoleRadar reads the Gmail inbox of the address in your resume. It looks for two things:
 
 - **Application news**: received, interview, offer or rejected. This works for any job site,
   including those you applied on yourself, without giving the app a password for them.
@@ -8,37 +8,61 @@ RoleRadar reads two kinds of email:
   sites are never visited or scraped. An alert holds only a title, a company and a place, so its job is
   listed without a score. Alerts whose title, place or experience does not fit your preferences are left out.
 
-The readers for LinkedIn and Naukri were tested with made-up emails in those sites' style. For the other sites only
+The readers for LinkedIn, Naukri and Indeed were tried on real emails from one inbox. For the other sites only
 the form of their job links is known, not the layout of their emails. If the agent says it could not read a site's
 emails, add one as an `.eml` file so the reader can be fixed.
 
-## Without connecting Gmail
+## Your permission
 
-Open an alert or an answer in Gmail, choose **⋮ > Download message**, and add the
-`.eml` file in **Settings**. This needs no setup.
+The agent asks on the Jobs and Applied pages: **May the agent check your email once a week?**
 
-## Connecting Gmail
+- **Allow** takes you to Google's page, where you give the permission. The first check starts right after that.
+- **Not now** hides the question. You can still allow it later in **Settings**.
 
-This is a one-time setup in your own Google account. Google's page names may change.
+Only the inbox you were asked about is read. If you choose another account on Google's page, the permission is given
+back and no email is read. To use another address, change **Email** under **Your details** in Settings.
 
-1. Turn on job alerts on Naukri, LinkedIn, Indeed, Cutshort and any other site above, sent to your Gmail address.
-   Set each alert to your job titles, cities and experience, daily.
-2. In [Google Cloud Console](https://console.cloud.google.com/), create a project.
-3. Search for **Gmail API** and turn it on.
-4. Set up the OAuth consent screen: audience **External**, and add your own address as a test user.
-5. Create an OAuth client of type **Desktop app**.
-6. Put its two values in `.env`. Never commit this file.
+After that the inbox is opened once a week while the app is open, or when you press **Check now**. The daily job search
+never opens it. A check missed while the app was closed runs when you open it. If a check fails, it is tried again
+after 6 hours.
 
-   ```
-   ROLERADAR_GOOGLE_CLIENT_ID=...
-   ROLERADAR_GOOGLE_CLIENT_SECRET=...
-   ```
+## One-time setup
 
-7. Restart `uv run roleradar serve`, open **Settings** and choose **Connect Gmail**.
+Google needs to know which app is asking, so you register your own copy once. It is free. The steps are also in
+**Settings**, under **Email**. Google's page names may change.
 
-While the Google project is in **Testing**, Google ends the access after 7 days and
-you connect again. Publishing the project removes that limit, but Google then
-shows an "unverified app" warning when you sign in.
+1. [Create a project](https://console.cloud.google.com/projectcreate), with any name.
+2. [Open the Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and choose **Enable**.
+3. [Open the Google Auth platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Enter any
+   app name and your email address, and choose **External** as the audience.
+4. [Open Audience](https://console.cloud.google.com/auth/audience), choose **Add users**, and add the same Gmail address.
+5. [Open Clients](https://console.cloud.google.com/auth/clients) and choose **Create client**. Choose **Desktop app** as
+   the type, create it, then choose **Download JSON**.
+6. Add that file in **Settings**, under **Email**, and choose **Allow on Google's page**.
+
+Google then warns that it has not verified the app, because it is your own. Choose **Continue**. If you do not see that,
+choose **Advanced**, then the link to go on.
+
+### Allowing it again each week
+
+While the project is in **Testing**, Google
+[ends the permission after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration). The agent then
+asks you again on the Jobs page, and checks your email as soon as you allow it.
+
+To avoid this, choose **Publish app** on the Audience page. Google turns that button on only after you add links to a home
+page and a privacy policy on the [Branding page](https://console.cloud.google.com/auth/branding). They
+[must be on a website of your own](https://support.google.com/cloud/answer/15549049). Without a review by Google, the
+warning stays, which is [allowed](https://support.google.com/cloud/answer/13464323) for apps with fewer than 100 users.
+Publishing was not tried here.
+
+Instead of adding the file, you can put `ROLERADAR_GOOGLE_CLIENT_ID` and `ROLERADAR_GOOGLE_CLIENT_SECRET` in `.env`.
+
+To get job alerts too, turn them on at Naukri, LinkedIn and the other sites above, sent to the same address.
+
+## Without Gmail
+
+Open an alert or an answer in your email, save it as an `.eml` file (in Gmail: **⋮ > Download message**), and add it in
+**Settings**. This needs no setup.
 
 ## What it can and cannot do
 
@@ -47,12 +71,15 @@ shows an "unverified app" warning when you sign in.
   Google has no narrower permission for reading only some senders, so the limit
   below is kept by RoleRadar's code.
 - For alerts it opens only email from the sites above, last 14 days. The list of senders is in `mail/alerts.py`.
-- For application news it opens emails from the last 30 days whose subject mentions an application, interview,
+- For application news it opens emails from the last 60 days that mention an application, an interview, an
   offer letter or similar. Some will be unrelated. They are ignored, and only their Gmail number is kept.
+  It does not open emails you sent.
+- A calendar invitation counts as an interview if its title says so. A cancelled one is ignored.
 - Application news is read by plain rules on this computer. It is never sent to an LLM.
 - An alert is used only if Gmail confirmed that its sender is genuine (DMARC).
 - Links are never opened. They are cut down to the job's public address, because
-  the originals can contain codes that identify you or sign you in.
+  the originals can contain codes that identify you or sign you in. Indeed's emails with a single job hold only
+  such codes, so for those the link is a search on Indeed for the same title and company.
 - Emails are not stored, only the job lines and the sentence behind a status. If you use Claude, those lines are sent to it for scoring.
-- The access token is in `data/gmail_token.json`, readable only by your user account.
-  **Disconnect** deletes it and tells Google to cancel it.
+- The permission and the file from the setup are in `data/`, readable only by your user account.
+  **Stop reading my email** deletes the permission and tells Google to cancel it.

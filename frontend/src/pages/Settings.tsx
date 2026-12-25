@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useState } from "react";
 import { type AnswersView, api, BOARDS, type Every, type Settings as Data, type SettingsView, WORK_MODES } from "../api";
+import { EmailSettings } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Button, Empty, ErrorNote, Loading, Notice, Page, plural, Section, words } from "../ui";
 
@@ -20,7 +21,7 @@ export function Settings() {
           )}
           <Resumes resumes={data.resumes} onChange={reload} />
           <Details key={data.resumes.map((resume) => resume.name).join()} />
-          <EmailAlerts state={data.email} problem={data.email_problem} onChange={reload} />
+          <EmailSettings />
           <Form saved={data.settings} fromResume={data.from_resume} adzuna={data.adzuna} onSaved={reload} />
         </>
       )}
@@ -130,72 +131,6 @@ function Details() {
   );
 }
 
-function EmailAlerts(props: { state: SettingsView["email"]; problem: string | null; onChange: () => void }) {
-  const { state, problem, onChange } = props;
-  const { busy, error, run } = useAction();
-  const upload = useStartRun();
-  const [note, setNote] = useState<string>();
-  const connect = () =>
-    run(async () => {
-      const { url } = await api<{ url: string }>("POST", "/email/connect");
-      window.location.assign(url);
-    });
-  const disconnect = () =>
-    run(async () => {
-      const { problems } = await api<{ problems: string[] }>("POST", "/email/disconnect");
-      setNote(problems[0] ?? "Disconnected.");
-      onChange();
-    });
-  return (
-    <Section
-      title="Email"
-      note="Gmail tells the agent two things: what happened to your applications, and new jobs from your alerts on Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. Those sites do not let an app search them, so their alert emails are the way in."
-    >
-      <div className="space-y-4">
-        {state === "not set up" && (
-          <p className="text-sm">To connect Gmail, follow the one-time setup in docs/EMAIL.md.</p>
-        )}
-        {state === "ready" && (
-          <div className="space-y-2">
-            <Button kind="main" disabled={busy} onClick={connect}>
-              Connect Gmail
-            </Button>
-            <p className="max-w-prose text-sm text-muted">
-              You sign in on Google's page, so your password is never seen here. The access is read-only. Only job alerts
-              and emails that look like application news are opened.
-            </p>
-          </div>
-        )}
-        {state === "connected" && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm">Gmail is connected, read-only.</p>
-            <Button disabled={busy} onClick={disconnect}>
-              Disconnect
-            </Button>
-          </div>
-        )}
-        <p aria-live="polite" className="text-sm text-muted">
-          {note}
-        </p>
-        <ErrorNote>{error ?? upload.error ?? problem}</ErrorNote>
-        <label className="block text-sm">
-          <span className="mb-1.5 block font-medium">Or add one job alert or application email, saved as an .eml file</span>
-          <input
-            type="file"
-            accept=".eml"
-            disabled={upload.busy}
-            onChange={(event) => {
-              const input = event.target;
-              if (input.files?.[0]) upload.start("/emails", input.files[0]).then(() => (input.value = ""));
-            }}
-            className="field"
-          />
-        </label>
-      </div>
-    </Section>
-  );
-}
-
 function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adzuna: boolean; onSaved: () => void }) {
   const { saved, fromResume, adzuna, onSaved } = props;
   const [settings, setSettings] = useState(saved);
@@ -228,7 +163,16 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
       <Section title="What the agent does by itself" note="Only while this app is open. Work it missed starts when you open it.">
         <div className="flex flex-wrap gap-5">
           <Often label="Look for new jobs" value={settings.search_every} onChange={(search_every) => change({ search_every })} />
-          <Often label="Check email for updates" value={settings.updates_every} onChange={(updates_every) => change({ updates_every })} />
+          <Field label="Check email for updates">
+            <select
+              value={settings.updates_every}
+              onChange={(e) => change({ updates_every: e.target.value as Data["updates_every"] })}
+              className="field w-auto"
+            >
+              <option value="week">Once a week</option>
+              <option value="never">Only when I ask</option>
+            </select>
+          </Field>
         </div>
         <div className="mt-5">
           <Check
