@@ -1,0 +1,19 @@
+# Copy to sources.toml and edit. Read docs/SOURCES.md before adding anything new.
+
+jobs_per_search = 100    # Most jobs sent to the LLM in one run. This limits the cost.
+cache_hours = 6         # Do not ask a source again within this time. The minimum is 1.
+
+# General job boards
+arbeitnow = true        # Mostly Europe
+remoteok = true         # Remote jobs
+himalayas = true        # Remote jobs, searched by your job titles
+
+# Companies you want to follow: "Company name" = "board name"
+# The board name is in the careers page address, for example
+#   job-boards.greenhouse.io/BOARD   jobs.lever.co/BOARD   jobs.ashbyhq.com/BOARD
+[greenhouse]
+# "GitLab" = "gitlab"
+
+[lever]
+
+[ashby]

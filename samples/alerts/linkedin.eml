@@ -1,0 +1,30 @@
+From: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>
+To: maya@example.com
+Subject: 4 new jobs for Backend Engineer
+Date: Thu, 24 Dec 2026 09:00:00 +0530
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<!-- Fictional. The layout is a guess at a real alert, not a copy of one. -->
+<html><head><title>Job alert</title><style>a { color: blue }</style></head><body>
+<h2>Your job alert for Backend Engineer</h2>
+<table>
+<tr><td>
+  <a href="https://www.linkedin.com/comm/jobs/view/9000000001/?trackingId=abc&amp;midToken=SECRET&amp;otpToken=SECRET"><img src="https://example.com/logo.png" alt="Tidewhistle"></a>
+  <a href="https://www.linkedin.com/comm/jobs/view/9000000001/?trackingId=def&amp;otpToken=SECRET">Senior Backend Engineer</a>
+  <p>Tidewhistle Labs · Bengaluru, Karnataka, India (Hybrid)</p>
+  <p>Actively recruiting</p><p>3 connections work here</p>
+</td></tr>
+<tr><td>
+  <a href="https://www.linkedin.com/comm/jobs/view/9000000002/?otpToken=SECRET">Python Developer</a>
+  <p>Mossbridge Software · Pune, Maharashtra, India (On-site)</p>
+  <p>Easy Apply</p>
+</td></tr>
+<tr><td>
+  <a href="https://www.linkedin.com/comm/jobs/view/9000000003/?otpToken=SECRET">Pastry Chef</a>
+  <p>Crumbfield Bakery · Mumbai, Maharashtra, India (On-site)</p>
+</td></tr>
+</table>
+<p><a href="https://www.linkedin.com/comm/jobs/search?otpToken=SECRET">See all jobs</a></p>
+<p>This email was intended for Maya. <a href="https://www.linkedin.com/comm/psettings">Unsubscribe</a></p>
+</body></html>

@@ -1,0 +1,79 @@
+# Job sources and their terms
+
+Checked on 25 December 2026 by reading each source's own pages. Terms change, so
+check again before relying on this. This is a reading of the terms, not legal advice.
+
+## Used
+
+| Source | What its pages say | How RoleRadar follows it |
+|---|---|---|
+| [Lever](https://github.com/lever/postings-api) | Published postings are public, and the docs say third parties may scrape them. robots.txt asks for 1 second between requests | Official API, 1 second gap |
+| [Himalayas](https://himalayas.app/api) | Free public API with no key. Its [terms](https://himalayas.app/terms) allow using it as documented. Use its own link unchanged, name it as the source, remove closed jobs | Official API, searched by job title, country and level. Link unchanged, closed jobs removed |
+| [Adzuna](https://developer.adzuna.com/docs/terms_of_service) | Personal job search is allowed with a free key. Full descriptions need a licence, and its label must be shown | Official API, off until you add your key. Only its short extract is used, so its jobs have no score |
+| [Arbeitnow](https://www.arbeitnow.com/terms) | Free public API with no key. Link back to Arbeitnow. Commercial use needs an agreement | Official API, link always shown, personal use only |
+| [Remote OK](https://remoteok.com/legal) | API use needs a link back and a mention of Remote OK as the source. No logo use | Official API, source and link always shown |
+| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Official public API. Reading jobs needs no key. **Written for a company's own site: it neither grants nor forbids other uses** | Personal use, one request per company per search. On by default for companies hiring in India |
+| [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Same position as Greenhouse | Same as Greenhouse |
+
+## Not used
+
+| Source | Reason |
+|---|---|
+| [Naukri](https://www.naukri.com/termsconditions) | Its terms prohibit automated crawling, and its robots.txt blocks AI agents. Alert emails instead |
+| [LinkedIn](https://www.linkedin.com/legal/user-agreement) | Its user agreement prohibits scraping. Alert emails instead |
+| [Indeed](https://www.indeed.com/legal) | Its terms prohibit automated access without written permission. Alert emails instead. Indeed has an official [connector](https://docs.indeed.com/mcp) for use inside Claude's own apps, which RoleRadar cannot use |
+| [Cutshort](https://cutshort.io/terms) | Its terms forbid scraping, and its API is only for companies that hire. Alert emails instead |
+| Foundit, Hirist, Instahyre, Wellfound | Their terms forbid robots, are unclear, or could not be read. Alert emails instead |
+| Shine, TimesJobs, Apna, Internshala | Not approved, and the form of their job links was not confirmed, so their alerts are not read either |
+| [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Its postings can be read without a key, but its robots.txt disallows robots, so it was not approved |
+| [Remotive](https://remotive.com/terms-of-use) | Its API page invites use, but its Terms of Use prohibit automated access without written permission. Ask them first |
+| The Muse | Its terms could not be read automatically, so it was not approved |
+
+Alert emails are explained in [EMAIL.md](EMAIL.md). If you apply on one of these sites, add the job on the Applied page.
+
+## Adding Adzuna
+
+Adzuna collects jobs from many Indian sites, so it adds the most jobs in your own cities.
+
+1. Register at [developer.adzuna.com](https://developer.adzuna.com/). The key is free and is shown at once.
+2. Put its two values in `.env`. Never commit this file.
+
+   ```
+   ROLERADAR_ADZUNA_APP_ID=...
+   ROLERADAR_ADZUNA_KEY=...
+   ```
+
+3. Restart `uv run roleradar serve` and press **Find new jobs**.
+
+This source was tested only with made-up replies in the form that Adzuna documents, because it needs your key.
+
+## Companies searched by default
+
+If your resume shows a city in India, the companies in `sources/companies.py` are searched. Each had jobs
+in India on 25 December 2026. Choosing any source in Settings replaces the default.
+
+## Application forms
+
+Greenhouse, Lever and Ashby forms are public and need no account. Their terms on automated form filling were
+**not** checked. The agent applies by itself only where a form has no bot check, and never answers one.
+
+On 25 December 2026 one form was opened at each of 46 companies, without typing or sending anything. **44 had a bot
+check.** The other two, Coinbase and Stripe, ask many questions of their own. So for now nearly every job is left for
+you, with the form filled in.
+
+## Salaries
+
+Salaries are looked up with Claude's web search, never by collecting pages from salary sites. The search contains the
+company, role, place and experience, and nothing about you.
+
+## Rules in the code
+
+- Only official JSON APIs at fixed addresses. No web pages are scraped.
+- One request per source per run, at least 1 second apart for the same host, and
+  results are reused for `cache_hours`.
+- Requests contain no name, email or resume. Himalayas and Adzuna are sent job titles, the country India if you are
+  there, and a level such as "Mid-level". No other source is sent anything about you.
+- Remote OK adds a line to each job that contains your own IP address in encoded
+  form. It is removed before anything is stored or sent to an LLM. That line also
+  asks applicants to mention a certain word, so you are reminded to read the
+  original posting before applying.

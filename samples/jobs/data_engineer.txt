@@ -1,0 +1,14 @@
+Title: Data Engineer
+Company: Marrowstone Analytics
+Location: Remote
+Salary: INR 24 - 30 lakhs per year
+
+Requirements:
+- 4+ years of experience
+- Python and SQL
+- Airflow
+- Snowflake or BigQuery
+
+Nice to have:
+- dbt
+- Kafka

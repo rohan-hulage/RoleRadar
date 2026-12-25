@@ -1,0 +1,8 @@
+Title: Python Developer
+Company: Oldbarn Software
+Location: Pune (Hybrid)
+Apply by 15 January 2024
+
+Requirements:
+- 3+ years of experience
+- Python and Flask

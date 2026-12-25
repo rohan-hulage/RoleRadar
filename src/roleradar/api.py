@@ -1,0 +1,661 @@
+"""The web API. It runs on this computer only."""
+
+import os
+import tempfile
+import threading
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, closing
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import AfterValidator, BaseModel, Field
+
+from roleradar.activity import Runner, RunLog
+from roleradar.applicant import DETAIL_NAMES, answer, details_from
+from roleradar.applications import Application, Applications, Attempt, State, new_id
+from roleradar.apply import PageDidNotOpen, form_address
+from roleradar.autopilot import Autopilot
+from roleradar.config import ConfigError, data_dir
+from roleradar.graph import forget_resume, make_checkpointer
+from roleradar.intake import still_suits
+from roleradar.llm import LLM, MockLLM, make_llm, make_pay_finder
+from roleradar.llm.claude_code import find_claude_code
+from roleradar.mail import Gmail, read_alerts, read_update
+from roleradar.matches import Matches
+from roleradar.models import JobDetails, Match, Preferences, Recommendation, Resume, ResumeEvidence, Run, ScoreCard
+from roleradar.pay import PayReport, PayReports
+from roleradar.places import city_name, place_rank
+from roleradar.profile import from_resumes, with_default_sources, with_resume
+from roleradar.resume import load_resume
+from roleradar.schedule import RETRY_AFTER, Scheduler, is_due
+from roleradar.settings import AppSettings, SettingsStore, job_inputs
+from roleradar.sources import Collected, adzuna_key
+from roleradar.sources.companies import INDIA
+from roleradar.storage import connect
+from roleradar.workflow import (
+    KNOWN_ERRORS,
+    MAX_FAILURES_IN_A_ROW,
+    Applicant,
+    Report,
+    Workflow,
+    WorkflowError,
+    application_for,
+    applied_keys,
+    find_jobs,
+    look_up_pay,
+    read_updates,
+    record_update,
+    role_key,
+)
+
+MAX_JOB_AGE_DAYS = 45
+MAX_UPLOAD_BYTES = 5_000_000
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+FRONTEND = Path(__file__).parents[2] / "frontend" / "dist"
+
+
+# ---------- Request and response shapes ----------
+
+
+def _web_link(url: str | None) -> str | None:
+    if url and urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("the link must start with http:// or https://")
+    return url or None
+
+
+class JobRow(Match):
+    """One job on the jobs page."""
+
+    near_you: bool  # In a place you want.
+    can_fill: bool  # The agent can open the form and fill in what it knows.
+    pay: PayReport | None  # From the web, if the posting does not state it.
+    agent: Literal["next", "applying", "yours"]
+    why_yours: str | None  # Why the agent does not apply by itself.
+
+
+class JobsView(BaseModel):
+    titles: list[str]
+    places: list[str]
+    has_resume: bool
+    missing_files: list[str]  # Resumes added before files were kept. Forms need the file.
+    your_years: float | None
+    only_places: bool  # You chose the places, so other cities are left out.
+    applies_alone: bool
+    applied_today: int
+    jobs: list[JobRow]
+
+
+class JobView(BaseModel):
+    match: JobRow
+    details: JobDetails
+    scores: list[ScoreCard]
+    evidence: list[ResumeEvidence]
+    recommendation: Recommendation
+    warnings: list[str]
+    application: Application | None
+    attempt: Attempt | None
+    your_years: float | None
+
+
+class NewApplication(BaseModel):
+    """A job you applied to somewhere else."""
+
+    title: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    url: Annotated[str | None, AfterValidator(_web_link)] = None
+    applied_on: date | None = None
+
+
+class ApplicationChange(BaseModel):
+    state: State
+    follow_up_on: date | None = None
+
+
+class ResumeInfo(BaseModel):
+    name: str
+    lines: int
+    has_file: bool  # False for resumes added before the agent could apply.
+
+
+class SettingsView(BaseModel):
+    settings: AppSettings
+    resumes: list[ResumeInfo]
+    from_resume: Preferences  # Used wherever you leave a preference empty.
+    llm: str
+    looks_up_pay: bool  # Claude Code is installed, or the Claude API is used.
+    adzuna: bool  # Your free key is in .env.
+    email: Literal["not set up", "ready", "connected"]
+    email_problem: str | None
+
+
+class AnswersView(BaseModel):
+    details: dict[str, str | None]  # Contact details from your resume.
+    saved: dict[str, str]
+    asked: list[str]  # Questions that are all that stops the agent from applying.
+
+
+class SignIn(BaseModel):
+    url: str
+
+
+class Problems(BaseModel):
+    problems: list[str]
+
+
+def _provider() -> str:
+    return os.environ.get("ROLERADAR_LLM", "mock").strip().lower()
+
+
+# ---------- App ----------
+
+
+class Services:
+    """Everything the endpoints share. Each store has its own database connection."""
+
+    def __init__(self, folder: Path, config_dir: Path) -> None:
+        self.folder, self.config_dir = folder, config_dir
+        names = ("jobs.db", "applications.db", "app.db", "app.db", "progress.db", "jobs.db")
+        self._connections = [connect(folder / name) for name in names]
+        self.matches = Matches(self._connections[0])
+        self.applications = Applications(self._connections[1])
+        self.settings = SettingsStore(self._connections[2], folder)
+        self.log = RunLog(self._connections[3])
+        self.checkpointer = make_checkpointer(self._connections[4])
+        self.pay = PayReports(self._connections[5])
+        self.runner = Runner(self.log)
+        self.applications.close_attempts()
+        self.gmail = Gmail(folder)
+        self.email_problem: str | None = None  # Why the last sign-in failed.
+        self._stopping = threading.Event()
+
+    # ----- Reading -----
+
+    def app_settings(self) -> AppSettings:
+        return self.settings.load(self.config_dir)
+
+    def match(self, job_id: str) -> Match:
+        if match := self.matches.find(job_id):
+            return match
+        raise HTTPException(404, "There is no such job.")
+
+    def preferences(self) -> Preferences:
+        return with_resume(self.app_settings().preferences, self.settings.resumes())
+
+    def row(self, match: Match, places: list[str], autopilot: Autopilot) -> JobRow:
+        why = autopilot.why_yours(match)
+        return JobRow(
+            **match.model_dump(),
+            near_you=bool(places) and place_rank(match.place, places) == 0,
+            can_fill=self.form_address(match) is not None and self.resume_for(match) is not None,
+            pay=None if match.salary else self.pay.find(match, date.today()),
+            agent="applying" if autopilot.is_trying(match) else "yours" if why else "next",
+            why_yours=why,
+        )
+
+    def form_address(self, match: Match) -> str | None:
+        return form_address(match.url, INDIA["greenhouse"] | self.app_settings().sources.greenhouse, match.company)
+
+    def open_jobs(self) -> list[Match]:
+        """Jobs that fit what you want now, and that you have not applied to or hidden.
+
+        Old ones are left out, because they have often closed.
+        """
+        wanted = self.preferences()
+        applied, hidden = applied_keys(self.applications.all()), self.applications.hidden()
+        oldest = date.today() - timedelta(days=MAX_JOB_AGE_DAYS)
+        return [
+            match
+            for match in self.matches.all()
+            if match.found_on >= oldest
+            and not (match.closes_on and match.closes_on < date.today())
+            and still_suits(match, wanted)
+            and not applied & {match.job_id, match.url, role_key(match.title, match.company)}
+            and not hidden & {match.job_id, match.url}
+        ]
+
+    # ----- Work -----
+
+    def workflow(self, llm: LLM | None = None) -> Workflow:
+        """Made for each piece of work, so a changed date or LLM setting is picked up."""
+        return Workflow(self.matches, self.applications, self.checkpointer, llm or make_llm())
+
+    def delete_resume(self, name: str) -> bool:
+        """Delete the file, its text, and every saved scoring that contains the text."""
+        if any(run.status in ("queued", "running") for run in self.log.recent()):
+            raise HTTPException(409, "The agent is working. Remove the resume when it has finished.")
+        if not self.settings.delete_resume(name):
+            return False
+        self.matches.forget(forget_resume(self.checkpointer, name))
+        return True
+
+    def start_search(self, title: str = "Find new jobs", find: Callable[[], Collected] | None = None) -> Run:
+        settings, resumes = self.app_settings(), self.settings.resumes()
+        if not resumes:
+            raise HTTPException(409, "Add your resume first.")
+        inputs = job_inputs(settings, resumes)
+        sources = with_default_sources(settings.sources, inputs["preferences"].locations)
+        find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
+
+        def work(report: Report) -> tuple[str, str | None]:
+            summary = self.workflow().search(find, sources.jobs_per_search, inputs, report)
+            if summary.problems and not summary.found:
+                raise WorkflowError("No source could be used. " + " ".join(summary.problems))
+            self.start_applying()  # In its own run, at the same time as the salaries below.
+            return f"{summary.describe()}{self.look_up_pay(settings.pay_lookups, report)}", None
+
+        return self.runner.start("search", title, work)
+
+    def look_up_pay(self, limit: int, report: Report) -> str:
+        """For your best jobs first, because the number of web searches is limited."""
+        finder = make_pay_finder()
+        if finder is None:
+            return ""
+        wanted = self.pay.missing(self.open_jobs(), date.today(), limit)
+        found = look_up_pay(wanted, self.pay, finder, date.today(), self._stopping, report)
+        return f" Found the salary of {found} of {len(wanted)} roles on the web." if wanted else ""
+
+    def start_updates(self) -> Run:
+        if not self.gmail.connected:
+            raise HTTPException(409, "Connect Gmail in Settings first.")
+        return self.runner.start(
+            "updates", "Check email for updates", lambda report: (read_updates(self.gmail, self.applications, report), None)
+        )
+
+    def autopilot(self) -> Autopilot:
+        settings, resumes, saved = self.app_settings(), self.settings.resumes(), self.applications.answers()
+        details = details_from(resumes[0]) if resumes else {}
+        return Autopilot(
+            on=settings.apply_alone,
+            min_score=settings.apply_min_score,
+            per_day=settings.applications_per_day,
+            years=from_resumes(resumes).years,
+            applications=self.applications.all(),
+            attempts=self.applications.attempts(),
+            can_answer=lambda question: answer(question, saved, details) is not None,
+            form_address=self.form_address,
+            has_file=lambda match: self.resume_for(match) is not None,
+            today=date.today(),
+        )
+
+    def resume_for(self, match: Match) -> tuple[Resume, Path] | None:
+        """The resume chosen for this job, with its file."""
+        resume = next((r for r in self.settings.resumes() if r.name == match.resume_name), None)
+        file = self.settings.resume_file(match.resume_name)
+        return (resume, file) if resume and file else None
+
+    def start_applying(self) -> Run | None:
+        """Apply to every job the agent can finish by itself. None if there is nothing to do."""
+        skip: set[str] = set()
+
+        def next_job() -> Match | None:
+            # Looked at again before each job, because you may have applied or changed a setting meanwhile.
+            return None if self._stopping.is_set() else self.autopilot().next_job(self.open_jobs(), skip)
+
+        if next_job() is None:
+            return None
+
+        def work(report: Report) -> tuple[str, str | None]:
+            applicant, sent, not_opened = Applicant(self.applications, report), 0, 0
+            while match := next_job():
+                skip.add(match.job_id)
+                try:
+                    outcome = applicant.apply_alone(match, self.form_address(match), *self.resume_for(match))
+                except PageDidNotOpen as error:
+                    report("open form", f"{error} It will be tried again later.", match.title)
+                    not_opened += 1
+                    if not_opened == MAX_FAILURES_IN_A_ROW:
+                        raise WorkflowError("Several pages did not open. Check your internet connection.") from error
+                else:
+                    sent, not_opened = sent + outcome.submitted, 0
+            yours = len(skip) - sent
+            return f"Applied to {sent} of {len(skip)} jobs.{f' {yours} are left for you, with the reason.' if yours else ''}", None
+
+        return self.runner.start("apply", "Apply to jobs", work)
+
+    def start_form(self, match: Match) -> Run:
+        """Open one form, filled in, for you to send."""
+        address = self.form_address(match)
+        if address is None:
+            raise HTTPException(409, "The agent cannot use this site's form. Open the posting and apply there.")
+        if self.applications.for_job(match.job_id, match.url):
+            raise HTTPException(409, "You already applied to this job.")
+        if self.autopilot().is_trying(match):
+            raise HTTPException(409, "The agent is working on this form right now.")
+        chosen = self.resume_for(match)
+        if chosen is None:
+            raise HTTPException(409, f"Add {match.resume_name} again in Settings. Forms need the file itself.")
+
+        def work(report: Report) -> tuple[str, str | None]:
+            applicant = Applicant(self.applications, report)
+            return applicant.open_for_you(match, address, *chosen, self._stopping).note, match.job_id
+
+        return self.runner.start("form", f"Your form: {match.title} at {match.company}", work, match.job_id)
+
+    def start_due_work(self) -> None:
+        """Called regularly while the app is open."""
+        settings, now = self.app_settings(), datetime.now(UTC)
+        if self.settings.resumes() and is_due(settings.search_every, *self.log.last("search"), now):
+            self.start_search()
+        started, done = self.log.last("apply")
+        just_failed = started and started != done and now - started < RETRY_AFTER
+        if not just_failed:
+            self.start_applying()
+        if self.gmail.connected and is_due(settings.updates_every, *self.log.last("updates"), now):
+            self.start_updates()
+
+    def close(self) -> None:
+        self._stopping.set()  # Ends any wait for you in an application form.
+        self.runner.close()
+        for connection in self._connections:
+            connection.close()
+
+
+def create_app(folder: Path | None = None, config_dir: Path = Path("config"), scheduled: bool = True) -> FastAPI:
+    load_dotenv(Path(".env"))
+    services = Services(folder or data_dir(), config_dir)
+    scheduler = Scheduler(services.start_due_work)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        with closing(services):
+            if scheduled:
+                scheduler.start()
+            yield
+            scheduler.stop()
+
+    app = FastAPI(title="RoleRadar", lifespan=lifespan)
+    app.state.services = services
+    _add_guards(app)
+    _add_job_routes(app, services)
+    _add_application_routes(app, services)
+    _add_settings_routes(app, services)
+    if FRONTEND.is_dir():
+        _serve_frontend(app)
+    return app
+
+
+def _add_guards(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def only_this_app(request: Request, call_next):
+        """Other websites open in the same browser must not be able to read or change anything here."""
+        allowed = LOCAL_HOSTS | set(filter(None, os.environ.get("ROLERADAR_ALLOWED_HOSTS", "").split(",")))
+        origin = request.headers.get("origin")
+        if request.url.hostname not in allowed or (origin and urlsplit(origin).hostname not in allowed):
+            return JSONResponse({"detail": "This address is not allowed to use RoleRadar."}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(RequestValidationError)
+    async def explain_invalid(_request: Request, error: RequestValidationError) -> JSONResponse:
+        problems = []
+        for item in error.errors():
+            field = " ".join(str(part).replace("_", " ") for part in item["loc"][1:] if isinstance(part, str))
+            problems.append(f"{field}: {item['msg'].removeprefix('Value error, ')}".strip(": "))
+        return JSONResponse({"detail": "; ".join(problems)}, status_code=422)
+
+    async def explain_known(_request: Request, error: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=409 if isinstance(error, WorkflowError) else 400)
+
+    for kind in KNOWN_ERRORS:
+        app.add_exception_handler(kind, explain_known)
+
+
+def _add_job_routes(app: FastAPI, services: Services) -> None:
+    @app.get("/api/jobs")
+    def jobs() -> JobsView:
+        preferences, resumes, autopilot = services.preferences(), services.settings.resumes(), services.autopilot()
+        return JobsView(
+            titles=preferences.titles,
+            places=[city_name(place) for place in preferences.locations],
+            only_places=preferences.only_places,
+            has_resume=bool(resumes),
+            missing_files=[r.name for r in resumes if not services.settings.resume_file(r.name)],
+            your_years=autopilot.years,
+            applies_alone=autopilot.on,
+            applied_today=autopilot.sent_today,
+            jobs=[services.row(match, preferences.locations, autopilot) for match in services.open_jobs()],
+        )
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str) -> JobView:
+        match = services.match(job_id)
+        state = services.workflow(MockLLM()).state(match)  # Reading never calls an LLM.
+        if "recommendation" not in state:
+            raise HTTPException(404, "The saved details of this job are missing.")
+        autopilot = services.autopilot()
+        shown = {name: state[name] for name in ("details", "scores", "evidence", "recommendation", "warnings")}
+        return JobView(
+            match=services.row(match, services.preferences().locations, autopilot),
+            application=services.applications.for_job(job_id, match.url),
+            attempt=next((a for a in autopilot.attempts if a.job_id == job_id), None),
+            your_years=autopilot.years,
+            **shown,
+        )
+
+    @app.post("/api/search", status_code=202)
+    def search() -> Run:
+        return services.start_search()
+
+    @app.post("/api/jobs/{job_id}/form", status_code=202)
+    def form(job_id: str) -> Run:
+        """Open the filled-in form in a window on this computer, for you to send."""
+        return services.start_form(services.match(job_id))
+
+    @app.post("/api/jobs/{job_id}/applied")
+    def applied(job_id: str) -> Application:
+        """You applied yourself."""
+        match = services.match(job_id)
+        if known := services.applications.for_job(job_id, match.url):
+            return known
+        services.applications.forget_attempt(job_id)
+        return services.applications.save(application_for(match, "you"))
+
+    @app.post("/api/jobs/{job_id}/hide", status_code=204)
+    def hide(job_id: str) -> None:
+        services.applications.hide(job_id, services.match(job_id).url)
+
+    @app.get("/api/runs")
+    def runs() -> list[Run]:
+        return services.log.recent()
+
+    @app.get("/api/runs/{run_id}")
+    def run(run_id: str) -> Run:
+        if found := services.log.get(run_id):
+            return found
+        raise HTTPException(404, "There is no such run.")
+
+
+def _add_application_routes(app: FastAPI, services: Services) -> None:
+    def find(application_id: str) -> Application:
+        if found := services.applications.get(application_id):
+            return found
+        raise HTTPException(404, "There is no such application.")
+
+    @app.get("/api/applications")
+    def applications() -> list[Application]:
+        return services.applications.all()
+
+    @app.post("/api/applications", status_code=201)
+    def add(new: NewApplication) -> Application:
+        applied_on = min(new.applied_on or date.today(), date.today())
+        return services.applications.save(
+            Application(
+                id=new_id(),
+                title=new.title.strip(),
+                company=new.company.strip(),
+                url=new.url,
+                state="applied",
+                applied_by="you",
+                applied_on=applied_on,
+                updated_on=applied_on,
+            )
+        )
+
+    @app.patch("/api/applications/{application_id}")
+    def change(application_id: str, changed: ApplicationChange) -> Application:
+        current, today = find(application_id), date.today()
+        update: dict = {"follow_up_on": changed.follow_up_on}
+        if changed.state != current.state:
+            update |= {"state": changed.state, "updated_on": today, "note": "", "from_email": False}
+            update["applied_on"] = current.applied_on or today
+        return services.applications.save(current.model_copy(update=update))
+
+    @app.delete("/api/applications/{application_id}", status_code=204)
+    def delete(application_id: str) -> None:
+        find(application_id)
+        services.applications.delete(application_id)
+
+    @app.post("/api/updates", status_code=202)
+    def updates() -> Run:
+        return services.start_updates()
+
+    @app.post("/api/emails", status_code=202)
+    async def import_email(request: Request) -> Run:
+        """Read one email you saved as a file: a job alert, or an answer to an application. It is not kept."""
+        message = await _read_body(request)
+        if (alerts := read_alerts([message])).jobs:
+            return services.start_search(f"Read {alerts.jobs[0].source} alert", lambda: alerts)
+        if update := read_update(message):
+
+            def work(report: Report) -> tuple[str, str | None]:
+                changed = record_update(update, services.applications, report)
+                return "Your applications are updated." if changed else "Nothing changed. See the log.", None
+
+            return services.runner.start("email", f"Read email from {update.company}", work)
+        raise HTTPException(
+            422, "Nothing was found. Choose a LinkedIn or Naukri job alert, or an email about an application, as .eml."
+        )
+
+    @app.get("/api/answers")
+    def answers() -> AnswersView:
+        resumes, saved = services.settings.resumes(), services.applications.answers()
+        details = details_from(resumes[0]) if resumes else {}
+        listed = {match.job_id for match in services.open_jobs()}
+        stopped = [a for a in services.applications.attempts() if a.job_id in listed and not a.has_bot_check]
+        asked = [question for attempt in stopped for question in attempt.questions]
+        return AnswersView(
+            details={name: details.get(name) for name in DETAIL_NAMES},
+            saved=saved,
+            asked=[question for question in dict.fromkeys(asked) if answer(question, saved, details) is None],
+        )
+
+    @app.put("/api/answers")
+    def save_answers(changed: dict[str, str]) -> AnswersView:
+        services.applications.save_answers(changed)
+        services.start_applying()  # An answer can be all that was missing.
+        return answers()
+
+
+def _add_settings_routes(app: FastAPI, services: Services) -> None:
+    @app.get("/api/settings")
+    def settings() -> SettingsView:
+        resumes, gmail = services.settings.resumes(), services.gmail
+        return SettingsView(
+            settings=services.app_settings(),
+            resumes=[_resume_info(resume, services) for resume in resumes],
+            from_resume=from_resumes(resumes),
+            llm=_provider(),
+            looks_up_pay=_provider() == "anthropic" or find_claude_code() is not None,
+            adzuna=adzuna_key() is not None,
+            email="connected" if gmail.connected else "ready" if gmail.configured else "not set up",
+            email_problem=services.email_problem,
+        )
+
+    @app.put("/api/settings")
+    def save_settings(changed: AppSettings) -> SettingsView:
+        before = services.app_settings()
+        services.settings.save(changed)
+        looks_for_others = (before.preferences, before.scoring, before.sources) != (
+            changed.preferences, changed.scoring, changed.sources,
+        )  # fmt: skip
+        if looks_for_others and services.settings.resumes():
+            services.start_search("Find jobs for your new settings")
+        return settings()
+
+    @app.put("/api/resumes/{name}")
+    async def upload_resume(name: str, request: Request) -> ResumeInfo:
+        """The file is sent as the request body."""
+        content = await _read_body(request)
+        resume = _read_upload(Path(name).name, content)
+        services.settings.save_resume(resume, content)
+        return _resume_info(resume, services)
+
+    @app.delete("/api/resumes/{name}", status_code=204)
+    def delete_resume(name: str) -> None:
+        if not services.delete_resume(name):
+            raise HTTPException(404, "There is no such resume.")
+
+    # ----- Email -----
+
+    @app.post("/api/email/connect")
+    def connect_email(request: Request) -> SignIn:
+        services.email_problem = None
+        # Google only sends people back to this exact form of address.
+        return SignIn(url=services.gmail.sign_in_url(f"http://127.0.0.1:{request.url.port or 80}"))
+
+    @app.post("/api/email/disconnect")
+    def disconnect_email() -> Problems:
+        if services.gmail.disconnect():
+            return Problems(problems=[])
+        return Problems(
+            problems=["Disconnected here, but Google could not be told. Remove it at myaccount.google.com/connections."]
+        )
+
+    @app.get("/", include_in_schema=False)
+    def home(state: str | None = None, code: str | None = None) -> Response:
+        """The home page. Google also sends you here after you sign in, with a one-use code."""
+        if state is None:
+            return _page()
+        try:
+            services.gmail.finish_sign_in(state, code)
+            services.email_problem = None
+        except ConfigError as error:
+            services.email_problem = str(error)
+        return RedirectResponse("/settings", 303)
+
+
+def _resume_info(resume: Resume, services: Services) -> ResumeInfo:
+    has_file = services.settings.resume_file(resume.name) is not None
+    return ResumeInfo(name=resume.name, lines=len(resume.lines), has_file=has_file)
+
+
+async def _read_body(request: Request) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "The file is larger than 5 MB.")
+    return bytes(body)
+
+
+def _read_upload(name: str, content: bytes) -> Resume:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / f"upload{Path(name).suffix}"
+        path.write_bytes(content)
+        try:
+            return load_resume(path).model_copy(update={"name": name})
+        except KNOWN_ERRORS as error:
+            raise HTTPException(422, str(error).replace(path.name, name)) from error
+
+
+def _serve_frontend(app: FastAPI) -> None:
+    """Serve the built React app. Unknown pages get index.html, because React handles them."""
+    app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"))
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def page(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise HTTPException(404, "There is no such endpoint.")
+        return _page()
+
+
+def _page() -> Response:
+    if not FRONTEND.is_dir():
+        raise HTTPException(404, "The web pages are not built yet. Run: npm run build")
+    return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})

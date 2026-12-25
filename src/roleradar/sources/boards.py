@@ -1,0 +1,338 @@
+"""Turns each API's reply into plain-text jobs.
+
+Facts the API gives separately (title, place, pay) become labelled lines at the top of
+the text. A fact the API does not state is left out, never guessed.
+"""
+
+import html
+import re
+from datetime import UTC, date, datetime
+from html.parser import HTMLParser
+from urllib.parse import quote, urlencode
+
+from roleradar.models import RawJob
+
+ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
+REMOTEOK_URL = "https://remoteok.com/api"
+HIMALAYAS_URL = "https://himalayas.app/jobs/api/search"
+ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/in/search/1"
+_LEVELS = [(1.5, "Entry-level"), (6, "Entry-level,Mid-level"), (99, "Mid-level,Senior")]  # Up to so many years.
+
+
+def greenhouse_url(board: str) -> str:
+    return f"https://boards-api.greenhouse.io/v1/boards/{quote(board, safe='')}/jobs?content=true"
+
+
+def lever_url(board: str) -> str:
+    return f"https://api.lever.co/v0/postings/{quote(board, safe='')}?mode=json"
+
+
+def ashby_url(board: str) -> str:
+    return f"https://api.ashbyhq.com/posting-api/job-board/{quote(board, safe='')}?includeCompensation=true"
+
+
+def himalayas_url(words: str, page: int, years: float | None, india: bool) -> str:
+    level = next((name for limit, name in _LEVELS if years is not None and years < limit), None)
+    asked = {"q": words, "country": "IN" if india else None, "seniority": level, "ai_training": "hide", "page": page if page > 1 else None}
+    return f"{HIMALAYAS_URL}?{urlencode({name: value for name, value in asked.items() if value})}"
+
+
+def read_himalayas(data) -> list[RawJob]:
+    """Remote jobs. Its terms ask for its own link, unchanged, and for closed jobs to be removed."""
+    return [
+        labelled_job(
+            source="Himalayas",
+            url=job["applicationLink"],
+            title=job["title"],
+            company=job["companyName"],
+            places=[_countries(job.get("locationRestrictions") or [])],
+            mode="Remote",
+            salary=_salary(
+                job.get("minSalary"), job.get("maxSalary"), job.get("currency"), _HIMALAYAS_PERIODS.get(job.get("salaryPeriod"))
+            ),
+            closes=_number(job.get("expiryDate")),
+            posted=_number(job.get("pubDate")),
+            body=html_to_text(job["description"]),
+        )
+        for job in data["jobs"]
+    ]
+
+
+_HIMALAYAS_PERIODS = {"annual": "year", "monthly": "month", "hourly": "hour"}
+
+
+def _countries(names: list[str]) -> str:
+    """Some jobs list dozens of countries, so India is named first and the rest are counted."""
+    names = sorted(names, key=lambda name: name != "India")
+    return ", ".join(names) if len(names) <= 3 else f"{names[0]} and {len(names) - 1} other countries"
+
+
+def _number(value: str | float | None) -> float | None:
+    return float(value) if value else None
+
+
+def adzuna_url(words: str) -> str:
+    """Jobs in India. The key is added when the request is sent, so that it is never stored or shown."""
+    return f"{ADZUNA_URL}?{urlencode({'what': words, 'results_per_page': 50, 'max_days_old': 30, 'sort_by': 'relevance'})}"
+
+
+def read_adzuna(data) -> list[RawJob]:
+    """Only the first lines of each description are given, so these jobs are marked as partial."""
+    return [
+        labelled_job(
+            source="Adzuna",
+            url=job["redirect_url"],
+            title=html_to_text(job["title"]),
+            company=(job.get("company") or {}).get("display_name"),
+            places=[(job.get("location") or {}).get("display_name")],
+            # Adzuna's own estimates are left out.
+            salary=None
+            if str(job.get("salary_is_predicted")) == "1"
+            else _salary(job.get("salary_min"), job.get("salary_max"), "INR", "year"),
+            posted=job.get("created"),
+            body=html_to_text(job.get("description") or ""),
+        ).model_copy(update={"partial": True})
+        for job in data["results"]
+    ]
+
+
+def read_arbeitnow(data) -> list[RawJob]:
+    return [
+        labelled_job(
+            source="Arbeitnow",
+            url=job["url"],
+            title=job["title"],
+            company=job["company_name"],
+            places=[job.get("location")],
+            # False does not say whether the job is hybrid or on site, so nothing is claimed.
+            mode="Remote" if job.get("remote") else None,
+            posted=job.get("created_at"),
+            body=html_to_text(job["description"]),
+        )
+        for job in data["data"]
+    ]
+
+
+# Remote OK's anti-spam line. The tag in it is the reader's own IP address, encoded.
+_REMOTEOK_TAG = re.compile(r"Please mention the word\b.*", re.DOTALL)
+
+
+def read_remoteok(data) -> list[RawJob]:
+    jobs = []
+    for job in data:
+        if "position" not in job:  # The first item is a legal notice.
+            continue
+        body = _REMOTEOK_TAG.sub("", html_to_text(_fix_encoding(job["description"])))
+        jobs.append(
+            labelled_job(
+                source="Remote OK",
+                url=job["url"],
+                title=_fix_encoding(job["position"]),
+                company=_fix_encoding(job["company"]),
+                places=[_fix_encoding(job.get("location") or "")],
+                mode="Remote",
+                posted=job.get("date"),
+                # salary_min and salary_max have no stated currency, so they are not used.
+                body=body,
+            )
+        )
+    return jobs
+
+
+def read_greenhouse(data, company: str) -> list[RawJob]:
+    return [
+        labelled_job(
+            source="Greenhouse",
+            url=job["absolute_url"],
+            title=job["title"],
+            company=company,
+            places=[(job.get("location") or {}).get("name")],
+            closes=job.get("application_deadline"),
+            posted=job.get("first_published"),
+            body=html_to_text(html.unescape(job["content"])),  # The HTML arrives escaped.
+        )
+        for job in data["jobs"]
+    ]
+
+
+_LEVER_PERIODS = {"per-year-salary": "year", "per-month-salary": "month", "per-hour-wage": "hour"}
+
+
+def read_lever(data, company: str) -> list[RawJob]:
+    jobs = []
+    for job in data:
+        places = job.get("categories") or {}
+        pay = job.get("salaryRange") or {}
+        lists = [f"{part['text'].rstrip(':')}:\n{html_to_text(part['content'])}" for part in job.get("lists") or []]
+        jobs.append(
+            labelled_job(
+                source="Lever",
+                url=job["hostedUrl"],
+                title=job["text"],
+                company=company,
+                places=places.get("allLocations") or [places.get("location")],
+                mode=_mode(job.get("workplaceType")),
+                posted=job.get("createdAt"),
+                salary=_salary(
+                    pay.get("min"), pay.get("max"), pay.get("currency"), _LEVER_PERIODS.get(pay.get("interval"))
+                ),
+                body="\n".join([job.get("descriptionPlain") or "", *lists, job.get("additionalPlain") or ""]),
+            )
+        )
+    return jobs
+
+
+_ASHBY_PERIODS = {"1 YEAR": "year", "1 MONTH": "month", "1 HOUR": "hour"}
+
+
+def read_ashby(data, company: str) -> list[RawJob]:
+    jobs = []
+    for job in data["jobs"]:
+        if not job.get("isListed", True):
+            continue
+        parts = (job.get("compensation") or {}).get("summaryComponents") or []
+        pay = next((part for part in parts if part.get("compensationType") == "Salary"), {})
+        jobs.append(
+            labelled_job(
+                source="Ashby",
+                url=job["jobUrl"],
+                title=job["title"],
+                company=company,
+                places=[job.get("location"), *(p.get("location") for p in job.get("secondaryLocations") or [])],
+                mode=_mode(job.get("workplaceType")),
+                posted=job.get("publishedAt"),
+                salary=_salary(
+                    pay.get("minValue"), pay.get("maxValue"), pay.get("currencyCode"),
+                    _ASHBY_PERIODS.get(pay.get("interval")),
+                ),
+                body=html_to_text(job["descriptionHtml"]),
+            )
+        )  # fmt: skip
+    return jobs
+
+
+def labelled_job(
+    *,
+    source: str,
+    url: str,
+    title: str,
+    company: str | None,
+    places: list[str | None],
+    body: str,
+    mode: str | None = None,
+    salary: str | None = None,
+    closes: str | float | None = None,
+    posted: str | float | None = None,
+) -> RawJob:
+    """A job whose known facts are labelled lines at the top of its text."""
+    title, company = _one_line(title), _one_line(company or "") or None
+    place = "; ".join(dict.fromkeys(_one_line(p) for p in places if p and p.strip()))
+    if mode and mode.lower() not in place.lower():
+        place = f"{place} ({mode})" if place else mode
+    labels = {
+        "Title": title,
+        "Company": company,
+        "Location": place,
+        "Salary": salary,
+        "Apply by": _date(closes),
+    }
+    head = "\n".join(f"{label}: {value}" for label, value in labels.items() if value)
+    return RawJob(
+        text=f"{head}\n\n{body.strip()}",
+        source=source,
+        url=url,
+        title=title,
+        company=company,
+        place=place or None,
+        posted_on=_date(posted),
+        closes_on=_date(closes),
+    )
+
+
+def _date(value: str | float | None) -> date | None:
+    """APIs give an ISO date, or seconds or milliseconds since 1970."""
+    try:
+        if isinstance(value, int | float):
+            return datetime.fromtimestamp(value / 1000 if value > 1e11 else value, UTC).date()
+        return date.fromisoformat(value[:10]) if value else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _mode(value: str | None) -> str | None:
+    return {"remote": "Remote", "hybrid": "Hybrid", "onsite": "Onsite", "on-site": "Onsite"}.get((value or "").lower())
+
+
+def _salary(low: float | None, high: float | None, currency: str | None, period: str | None) -> str | None:
+    """Only a complete salary is worth stating."""
+    amounts = [f"{amount:g}" if amount < 1e5 else f"{amount:.0f}" for amount in (low, high) if amount]
+    if not amounts or not currency or not period:
+        return None
+    return f"{currency} {' - '.join(amounts)} per {period}"
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _fix_encoding(text: str) -> str:
+    """Remote OK sends UTF-8 text that was decoded as Latin-1: 'We\\xe2\\x80\\x99re' for 'We’re'."""
+    try:
+        return text.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
+class _TextMaker(HTMLParser):
+    _BLOCKS = {"p", "div", "br", "ul", "ol", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "blockquote"}
+    _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+    _HIDDEN = {"script", "style"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._hidden = 0
+        self._bullet = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._HIDDEN:
+            self._hidden += 1
+        if tag in self._BLOCKS:
+            self.parts.append("\n")
+        if tag == "li":
+            self._bullet = True
+
+    def handle_endtag(self, tag):
+        if tag in self._HIDDEN:
+            self._hidden = max(0, self._hidden - 1)
+        if tag in self._HEADINGS:
+            self.parts.append(":")
+        if tag in self._BLOCKS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._hidden:
+            return
+        if self._bullet and data.strip():
+            self.parts.append("- ")
+            self._bullet = False
+        self.parts.append(re.sub(r"\s+", " ", data))
+
+
+_LEFTOVER_TAG = re.compile(r"</(?:p|div|ul|ol|li|h[1-6]|strong|span)>", re.IGNORECASE)
+
+
+def html_to_text(markup: str) -> str:
+    """Plain text that keeps lines, bullets and headings."""
+    text = _strip_tags(markup)
+    if _LEFTOVER_TAG.search(text):  # Some employers paste HTML inside HTML, so one more pass is needed.
+        text = _strip_tags(text.replace("\n", "<br>"))
+    return text
+
+
+def _strip_tags(markup: str) -> str:
+    maker = _TextMaker()
+    maker.feed(markup)
+    maker.close()
+    lines = [_one_line(line) for line in "".join(maker.parts).splitlines()]
+    return "\n".join(re.sub(r"[:?]+:$", ":", line) for line in lines if line not in ("", ":"))

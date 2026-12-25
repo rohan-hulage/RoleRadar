@@ -1,0 +1,6 @@
+# Copy to preferences.toml and edit. Leave a list empty, or remove a line, for "no preference".
+titles = ["Backend Engineer", "Python Developer"]
+locations = ["Bengaluru", "Pune"]
+work_modes = ["remote", "hybrid"]   # remote, hybrid, onsite
+min_salary = 2500000                # yearly
+currency = "INR"

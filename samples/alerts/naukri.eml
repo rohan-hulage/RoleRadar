@@ -1,0 +1,19 @@
+From: Naukri Alerts <naukrialerts@naukri.com>
+To: maya@example.com
+Subject: New Backend Engineer jobs
+Date: Thu, 24 Dec 2026 10:00:00 +0530
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<!-- Fictional. The layout is a guess at a real alert, not a copy of one. -->
+<html><body>
+<div><a href="https://www.naukri.com/job-listings-backend-engineer-fernlight-systems-bengaluru-4-to-7-years-240000000001?src=jobalert&amp;token=SECRET">Backend Engineer</a></div>
+<div>Fernlight Systems</div>
+<div>4-7 Yrs</div><div>25-35 Lacs PA</div><div>Bengaluru</div>
+<div>Python, FastAPI, PostgreSQL, Kafka</div>
+<div>2 days ago</div>
+<div><a href="https://www.naukri.com/job-listings-python-developer-oakrill-tech-pune-3-to-5-years-240000000002?token=SECRET">Python Developer</a></div>
+<div>Oakrill Tech</div>
+<div>3-5 Yrs</div><div>Pune</div>
+<div>Manage job alerts</div>
+</body></html>

@@ -1,0 +1,17 @@
+# Points for each part of the score. They must add up to 100.
+[weights]
+must_have_skills = 40
+experience = 20
+nice_to_have_skills = 10
+title = 10
+location = 10
+salary = 10
+
+[rules]
+# Share of the points given when the job does not state something (a vague job).
+unknown_credit = 0.5
+# Below this share of known information, the verdict is "not enough information".
+min_coverage = 0.5
+# Score needed for each verdict.
+strong_match = 75
+possible_match = 50

@@ -1,0 +1,19 @@
+Title: Senior Backend Engineer
+Company: Quillfeather Systems
+Location: Bengaluru (Hybrid)
+Salary: INR 28 - 38 lakhs per year
+Apply by 31 December 2030
+
+About the role:
+You will build the services behind our scheduling product.
+
+Requirements:
+- 5+ years of software development experience
+- Strong Python and PostgreSQL
+- FastAPI or Django
+- Docker and Kubernetes
+- Experience with AWS
+
+Nice to have:
+- Terraform
+- Redis
