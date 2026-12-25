@@ -1,1 +1,114 @@
 # RoleRadar
+
+RoleRadar is a job-hunting agent for one person that runs on your own computer. Give it your resume, and it finds
+jobs that fit, scores each one with evidence, applies where it can, and keeps track of your applications.
+
+It is set up mainly for jobs in India, and remote jobs.
+
+> [!WARNING]
+> **The agent sends real applications without asking first.** This is on by default, and starts once you add a resume.
+> To stop it, untick **Apply to jobs without asking me** in Settings and save, *before* you add a resume. Always do
+> this if you try the app with a sample resume.
+
+## What it does
+
+- **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
+- **Finds jobs every day** while the app is open, from official job APIs and job alert emails.
+- **Scores each job from 0 to 100** with fixed rules. You see the resume line behind each match, and what is missing.
+  An LLM may read the job text, but it never sets the score.
+- **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.
+  Where it can, it opens the form with your details filled in, and you press Submit.
+- **Looks up salaries** on the web when a posting leaves them out, with a link to the source. This needs Claude.
+- **Tracks applications** by date and status. With read-only Gmail access, it updates them from the emails you get.
+
+## Run it
+
+You need:
+
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which also installs Python if you don't have 3.12 or newer
+- [Node.js](https://nodejs.org/) 22.22 or newer
+- Google Chrome, only for filling in application forms
+
+It has been used on macOS only.
+
+1. Get the code and build the web pages:
+
+   ```bash
+   git clone https://github.com/rohan-hulage/RoleRadar.git
+   cd RoleRadar
+   npm --prefix frontend ci
+   npm --prefix frontend run build
+   ```
+
+2. Start the app:
+
+   ```bash
+   uv run roleradar serve
+   ```
+
+3. Open <http://localhost:8000>, go to **Settings**, choose whether the agent may apply by itself, and add your resume.
+   The first search starts at once.
+
+No keys or accounts are needed to start. Press Ctrl+C to stop. If port 8000 is in use, add `--port 8001`.
+
+## Optional setup
+
+Copy `.env.example` to `.env` for keys and settings, and never commit `.env`.
+
+| To get | Set up | Guide |
+|---|---|---|
+| Salaries looked up on the web | Claude Code with a paid Claude plan, or the Claude API | [CLAUDE_SETUP.md](docs/CLAUDE_SETUP.md) |
+| Jobs read by Claude, for more accurate scores | The Claude API, which is billed by use | [CLAUDE_SETUP.md](docs/CLAUDE_SETUP.md) |
+| Jobs from Naukri, LinkedIn, Indeed, Cutshort and similar sites | Their job alert emails, and Gmail or `.eml` files | [EMAIL.md](docs/EMAIL.md) |
+| Application status from your emails | Gmail, read-only | [EMAIL.md](docs/EMAIL.md) |
+| More jobs in Indian cities | A free Adzuna key | [SOURCES.md](docs/SOURCES.md) |
+
+Without Claude, jobs are read with simple rules, so scores are rougher.
+
+## Where jobs come from
+
+- **Company job boards** on Greenhouse, Lever and Ashby. A built-in list covers companies hiring in India.
+- **Job APIs:** Himalayas, Adzuna (with your key), Arbeitnow and Remote OK.
+- **Job alert emails** from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. RoleRadar never
+  visits or scrapes these sites.
+
+[SOURCES.md](docs/SOURCES.md) lists what each source allows, and which ones were left out.
+
+## Limits
+
+- Most jobs are left for you to send. When 46 companies' forms were opened on 25 December 2026, 44 had a bot check, and
+  the agent never answers one.
+- It never signs in to job sites, asks for a job site password, or messages recruiters.
+- It answers a form only from your resume and answers you saved. It does not guess.
+- Adzuna and the job alert emails have been tested only with made-up data.
+- A salary found on the web is an estimate, often for a similar role.
+
+## Your data
+
+Your resume, jobs, applications and saved answers stay in `data/` on your computer, which Git ignores. The app has no
+login, so it accepts connections from your computer only. These things leave it:
+
+- **Job searches:** your job titles, country and level, to Himalayas and Adzuna only.
+- **Applications:** your resume, contact details and saved answers, to the company you apply to.
+- **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. Never your resume.
+
+## Development
+
+Built with Python, FastAPI, LangGraph, Pydantic and SQLite, and React, TypeScript and Tailwind.
+
+```bash
+uv run pytest                           # tests; the form tests need Google Chrome
+npm --prefix frontend run typecheck
+npm --prefix frontend run dev           # http://localhost:5180, with the app running on port 8000
+```
+
+| Folder | Contents |
+|---|---|
+| `src/roleradar/` | The agent and web API |
+| `frontend/` | The web pages |
+| `config/` | Scoring weights, and example preferences and sources |
+| `samples/` | Fictional resumes, jobs and alert emails |
+| `tests/` | Tests, which need no keys |
+| `docs/` | Design and setup guides |
+
+[DESIGN.md](docs/DESIGN.md) explains how jobs are found, scored and applied to.
