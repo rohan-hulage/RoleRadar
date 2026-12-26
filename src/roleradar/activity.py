@@ -10,6 +10,8 @@ from roleradar.models import Run, RunEvent
 from roleradar.storage import Store
 from roleradar.workflow import KNOWN_ERRORS, Report
 
+NO_NEW_ALERTS = "No new job alert emails."
+
 # The work reports each step, then returns a summary and the job it was about, if any.
 Work = Callable[[Report], tuple[str, str | None]]
 
@@ -35,11 +37,14 @@ class RunLog(Store):
         self._run("INSERT INTO run_events VALUES (?, ?, ?, ?, ?)", (run_id, *row.values()))
 
     def recent(self, limit: int = 20) -> list[Run]:
-        """Latest first. Of the hourly searches that found nothing, only the last one is worth showing."""
-        found_nothing = "kind = 'search' AND status = 'done' AND summary LIKE 'Looked at % jobs and added 0 for you.%'"
+        """Latest first. Of the hourly work that found nothing, only the last one of each kind is worth showing."""
+        found_nothing = (
+            "kind IN ('search', 'alerts') AND status = 'done'"
+            f" AND (summary LIKE 'Looked at % jobs and added 0 for you.%' OR summary = '{NO_NEW_ALERTS}')"
+        )
         rows = self._run(
             f"SELECT * FROM runs WHERE NOT ({found_nothing})"
-            f" OR started_at = (SELECT max(started_at) FROM runs WHERE {found_nothing}) ORDER BY started_at DESC LIMIT ?",
+            f" OR started_at IN (SELECT max(started_at) FROM runs WHERE {found_nothing} GROUP BY kind) ORDER BY started_at DESC LIMIT ?",
             (limit,),
         )
         return [Run(**dict(zip(self._COLUMNS, row, strict=True))) for row in rows]

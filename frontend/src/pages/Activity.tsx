@@ -7,7 +7,7 @@ const INTAKE = ["collect", "remove_duplicates_and_expired", "shortlist"];
 const SCORING = ["extract", "find_evidence", "score", "recommend"];
 const STEPS: Record<string, string[]> = {
   search: [...INTAKE, ...SCORING],
-  alerts: [...INTAKE, ...SCORING],
+  import: [...INTAKE, ...SCORING],
   form: ["open form", "attach resume", "fill in form", "wait for you"],
 };
 const STATUS = { queued: "Waiting for its turn", running: "Running", done: "Finished", failed: "Failed" };
@@ -64,12 +64,12 @@ function RunView({ id }: { id: string }) {
         {STEPS[run.kind] && <StepList run={run} />}
         {run.status === "done" && (
           <div className="mt-5 flex flex-wrap gap-2">
-            {["search", "alerts", "apply", "form"].includes(run.kind) && (
+            {["search", "alerts", "import", "apply", "form"].includes(run.kind) && (
               <Link to="/" className={buttonStyle()}>
                 See your jobs
               </Link>
             )}
-            {!["search", "alerts"].includes(run.kind) && (
+            {!["search", "alerts", "import"].includes(run.kind) && (
               <Link to="/applications" className={buttonStyle()}>
                 See applied jobs
               </Link>

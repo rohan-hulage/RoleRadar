@@ -14,7 +14,7 @@ It is set up mainly for jobs in India, and remote jobs.
 
 - **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
 - **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Job alert emails are
-  read once a week.
+  read every hour too, if you allow it.
 - **Scores each job from 0 to 100** with fixed rules. You see the resume line behind each match, and what is missing.
   An LLM may read the job text, but it never sets the score.
 - **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.

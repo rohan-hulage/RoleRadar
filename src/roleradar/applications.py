@@ -69,6 +69,7 @@ class Applications(Store):
     CREATE TABLE IF NOT EXISTS answers (question TEXT PRIMARY KEY, answer TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS thoughts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS seen_emails (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS seen_alerts (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS attempts (job_id TEXT PRIMARY KEY, value TEXT NOT NULL);
     """
 
@@ -146,6 +147,20 @@ class Applications(Store):
     def forget_thoughts(self) -> None:
         """They quote the resume, so they go when it is removed."""
         self._run("DELETE FROM thoughts")
+
+    # ----- Job alert emails -----
+    # Kept apart from the emails read for updates, because one email can be read for both.
+
+    def seen_alerts(self) -> set[str]:
+        return {email_id for (email_id,) in self._run("SELECT id FROM seen_alerts")}
+
+    def mark_alerts_seen(self, email_ids: list[str]) -> None:
+        for email_id in email_ids:
+            self._run("INSERT OR IGNORE INTO seen_alerts VALUES (?)", (email_id,))
+
+    def forget_seen_alerts(self) -> None:
+        """You want other jobs now, so recent alerts are worth reading again."""
+        self._run("DELETE FROM seen_alerts")
 
     # ----- Updates from email -----
 

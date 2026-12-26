@@ -130,6 +130,10 @@ export interface EmailView {
   address: string | null;
   ask: boolean;
   problem: string | null;
+  /** How often job alert emails are read, and when they last were. */
+  alerts_every: Every;
+  last_alerts: string | null;
+  /** The same for news about your applications. */
   last_checked: string | null;
   next_check: string | null;
 }
@@ -149,6 +153,7 @@ export interface Settings {
     himalayas: boolean;
   } & Record<(typeof BOARDS)[number], Record<string, string>>;
   search_every: Every;
+  alerts_every: Every;
   updates_every: "week" | "never";
   apply_alone: boolean;
   ask_claude: boolean;

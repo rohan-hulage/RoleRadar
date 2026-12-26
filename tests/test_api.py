@@ -439,6 +439,7 @@ def test_due_work_starts_once(client):
 def test_settings_are_saved_and_bad_ones_refused(client):
     settings = client.get("/api/settings").json()["settings"]
     assert (settings["search_every"], settings["updates_every"], settings["apply_alone"]) == ("hour", "week", True)
+    assert settings["alerts_every"] == "hour"
     settings["scoring"]["weights"] |= {"must_have_skills": 30, "title": 20}
     assert client.put("/api/settings", json=settings).status_code == 200
     settings["scoring"]["weights"]["title"] = 99
@@ -449,13 +450,15 @@ def test_settings_are_saved_and_bad_ones_refused(client):
 
 def test_settings_saved_by_an_older_version_still_load(tmp_path, client):
     old = client.get("/api/settings").json()["settings"]
-    for name in ("search_every", "updates_every", "apply_alone", "apply_min_score", "pay_lookups"):
+    for name in ("search_every", "updates_every", "alerts_every", "apply_alone", "apply_min_score", "pay_lookups"):
         del old[name]
     old["submit_alone"] = False
     old["updates_every"] = "day"  # No longer offered: email is read once a week at most.
     old["sources"]["max_jobs_per_run"] = 20
     new = client.put("/api/settings", json=old).json()["settings"]
-    assert (new["sources"]["jobs_per_search"], new["updates_every"]) == (100, "week")
+    assert (new["sources"]["jobs_per_search"], new["updates_every"], new["alerts_every"]) == (100, "week", "hour")
+    old["updates_every"] = "never"  # This was for alerts too, so your email stays closed.
+    assert client.put("/api/settings", json=old).json()["settings"]["alerts_every"] == "never"
 
 
 def test_resume_upload_list_and_delete(client, tmp_path):
@@ -532,13 +535,13 @@ def test_the_agent_asks_before_reading_the_inbox_in_your_resume(client):
     assert client.get("/api/email").json()["ask"] is False
 
 
-def test_after_you_allow_it_email_is_read_once_a_week_only(ready, google):
+def test_after_you_allow_it_application_news_is_read_once_a_week_only(ready, google):
     rejection = mail("Your application to Python Developer at Oakrill Tech", "Unfortunately, we will not be moving "
                      "forward with your application.")  # fmt: skip
     google.inbox = [rejection]
     back = allow(ready)
     assert (back.status_code, back.headers["location"]) == (303, "/applications")
-    [first] = wait_until_idle(ready)
+    [first] = [run for run in wait_until_idle(ready) if run["kind"] == "updates"]
     assert (first["kind"], first["summary"]) == ("updates", "Read 1 new emails and updated 1 applications.")
     [application] = ready.get("/api/applications").json()
     assert (application["company"], application["state"], application["from_email"]) == ("Oakrill Tech", "rejected", True)
@@ -547,13 +550,71 @@ def test_after_you_allow_it_email_is_read_once_a_week_only(ready, google):
     last, following = (datetime.fromisoformat(view[name]) for name in ("last_checked", "next_check"))
     assert view["state"] == "connected" and not view["ask"] and following - last == timedelta(days=7)
     requests = len(google.requests)
-    search(ready)  # The daily search does not open your email.
+    search(ready)  # The hourly search does not open your email.
     ready.app.state.services.start_due_work()
     wait_until_idle(ready)
-    assert len(google.requests) == requests and google.times_opened() == 1
+    assert len(google.requests) == requests and google.times_opened() == (1, 1)
+    pass_time(ready, hours=1)
+    ready.app.state.services.start_due_work()
+    wait_until_idle(ready)
+    assert google.times_opened() == (1, 2)  # Only the job alerts are read every hour.
+    pass_time(ready, hours=24 * 7)
+    ready.app.state.services.start_due_work()
+    wait_until_idle(ready)
+    assert google.times_opened() == (2, 3)
 
 
-def test_the_weekly_visit_also_brings_jobs_from_your_alerts(ready, google):
+def pass_time(client, hours):
+    """Everything that ran did so this much earlier."""
+    log = client.app.state.services.log
+    for run in log.recent(100):
+        log.save(run.model_copy(update={"started_at": run.started_at - timedelta(hours=hours)}))
+
+
+def read_alerts_again(client):
+    client.app.state.services.start_alerts()
+    return next(run for run in wait_until_idle(client) if run["kind"] == "alerts")
+
+
+def test_each_alert_email_is_opened_once_until_you_want_other_jobs(ready, google):
+    google.inbox = [PASSED + ALERT, mail("Your weekly digest", "Tips", sender="Naukri <info@naukri.com>")]
+    allow(ready)
+    assert "added 3 for you" in next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
+    opened = [r.url.path for r in google.requests].count("/gmail/v1/users/me/messages/0")
+    quiet = [read_alerts_again(ready) for _ in range(3)]
+    assert {run["summary"] for run in quiet} == {"No new job alert emails."}
+    assert [r.url.path for r in google.requests].count("/gmail/v1/users/me/messages/0") == opened
+    listed = [run["run_id"] for run in ready.get("/api/runs").json()]
+    assert [run["run_id"] for run in quiet if run["run_id"] in listed] == [quiet[-1]["run_id"]]
+
+    settings = ready.get("/api/settings").json()["settings"]
+    settings["preferences"]["titles"] = ["Backend Engineer"]
+    ready.put("/api/settings", json=settings)
+    wait_until_idle(ready)
+    assert "Looked at" in read_alerts_again(ready)["summary"]
+
+
+def test_alerts_are_read_again_if_their_jobs_could_not_be_scored(ready, google, monkeypatch):
+    google.inbox = [PASSED + ALERT]
+    with monkeypatch.context() as broken:
+        broken.setattr(MockLLM, "extract_job", failing_llm)
+        allow(ready)
+        assert "added 0 for you" in next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
+    assert "added 3 for you" in read_alerts_again(ready)["summary"]
+
+
+def failing_llm(*_, **__):
+    raise LLMError("It is busy.")
+
+
+def test_alerts_without_verified_senders_or_jobs_add_nothing(ready, google):
+    google.inbox = [ALERT]  # Gmail did not confirm who sent it.
+    allow(ready)
+    summary = next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
+    assert summary == "Read 1 new email from job sites. It had no jobs that can be used." and not jobs(ready)
+
+
+def test_reading_your_email_also_brings_jobs_from_your_alerts(ready, google):
     google.inbox = [PASSED + ALERT]
     allow(ready)
     runs = wait_until_idle(ready)
@@ -568,6 +629,8 @@ def test_the_agent_asks_again_when_google_ends_the_permission(ready, google):
     wait_until_idle(ready)
     google.token_reply = (400, {"error": "invalid_grant"})
     assert finish(ready, ready.post("/api/updates"))["status"] == "failed"
+    alerts = next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")
+    assert alerts["status"] == "failed" and "no permission" in alerts["summary"]
     view = ready.get("/api/email").json()
     assert (view["state"], view["ask"]) == ("ready", True) and "Allow it again" in view["problem"]
     google.token_reply = (200, {"access_token": "a", "refresh_token": "r", "scope": SCOPE})
@@ -585,7 +648,7 @@ def test_sign_ins_that_go_wrong_are_explained(ready, google):
     google.address = "someone.else@example.com"
     assert allow(ready).headers["location"] == "/settings#email"
     assert "asked for maya@example.com" in ready.get("/api/email").json()["problem"]
-    assert ready.get("/api/email").json()["state"] == "ready" and google.times_opened() == 0
+    assert ready.get("/api/email").json()["state"] == "ready" and google.times_opened() == (0, 0)
 
 
 def test_old_jobs_are_left_out(ready):

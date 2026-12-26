@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 import httpx2
 
 from roleradar.config import ConfigError
-from roleradar.mail.alerts import SENDERS, is_genuine
+from roleradar.mail.alerts import CONFIRMATIONS, SENDERS, is_genuine
 from roleradar.mail.updates import QUERY as UPDATES_QUERY
 from roleradar.sources.http import SourceError
 
@@ -27,7 +27,7 @@ MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 MAX_ALERTS = 50
 MAX_UPDATES = 1000
-ALERTS_QUERY = f"from:({' OR '.join(SENDERS)}) newer_than:14d"
+ALERTS_QUERY = f"from:({' OR '.join(SENDERS)}) -from:{CONFIRMATIONS} newer_than:14d"
 
 
 class Gmail:
@@ -134,9 +134,10 @@ class Gmail:
         except httpx2.HTTPError:
             return False
 
-    def alerts(self) -> list[bytes]:
-        """Recent job alert emails whose sender Gmail has verified."""
-        return [message for _, message in self._search(ALERTS_QUERY, MAX_ALERTS, set()) if is_genuine(message)]
+    def alerts(self, seen: set[str]) -> Iterator[tuple[str, bytes | None]]:
+        """Recent emails from job alert senders, without the ones already read. None if Gmail did not verify the sender."""
+        for email_id, message in self._search(ALERTS_QUERY, MAX_ALERTS, seen):
+            yield email_id, message if is_genuine(message) else None
 
     def updates(self, seen: set[str]) -> Iterator[tuple[str, bytes]]:
         """Emails that may be about an application, oldest first, without the ones already read."""
@@ -194,6 +195,8 @@ class Gmail:
     def _refresh_token(self) -> str:
         try:
             return json.loads(self._token_file.read_text())["refresh_token"]
+        except FileNotFoundError as error:  # It ended while this work was waiting for its turn.
+            raise ConfigError("There is no permission to read your email. Allow it again to go on.") from error
         except (OSError, ValueError, KeyError) as error:
             raise ConfigError("The saved Gmail connection is damaged. Disconnect it in Settings, then allow it again.") from error
 

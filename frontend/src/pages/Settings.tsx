@@ -173,7 +173,12 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
       <Section title="What the agent does by itself" note="Only while this app is open. Work it missed starts when you open it.">
         <div className="flex flex-wrap gap-5">
           <Often label="Look for new jobs" value={settings.search_every} onChange={(search_every) => change({ search_every })} />
-          <Field label="Check email for updates">
+          <Often
+            label="Read job alert emails"
+            value={settings.alerts_every}
+            onChange={(alerts_every) => change({ alerts_every })}
+          />
+          <Field label="Check email for application status">
             <select
               value={settings.updates_every}
               onChange={(e) => change({ updates_every: e.target.value as Data["updates_every"] })}

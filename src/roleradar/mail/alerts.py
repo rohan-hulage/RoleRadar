@@ -33,7 +33,7 @@ SENDERS = {
     "wellfound.com": "Wellfound",
 }
 MAX_CARD_LINES = 8
-_CONFIRMATIONS = "indeedapply@indeed.com"  # Says that you applied, so it holds no new jobs.
+CONFIRMATIONS = "indeedapply@indeed.com"  # Says that you applied, so it holds no new jobs.
 _SUGGESTIONS = "@match.indeed.com"
 
 # How each site writes the address of one job, and the public address made from it.
@@ -70,7 +70,7 @@ def read_alerts(messages: list[bytes]) -> Collected:
     found, emails, readable = Collected(), Counter(), set()
     for message in messages:
         parsed = email.message_from_bytes(message, policy=email.policy.default)
-        if _address(parsed) == _CONFIRMATIONS:
+        if _address(parsed) == CONFIRMATIONS:
             continue
         source = _source(parsed) or "an unknown sender"
         emails[source] += 1

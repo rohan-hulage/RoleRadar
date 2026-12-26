@@ -1,10 +1,10 @@
 # Email
 
-Once a week, if you allow it, RoleRadar reads the Gmail inbox of the address in your resume. It looks for two things:
+If you allow it, RoleRadar reads the Gmail inbox of the address in your resume. It looks for two things:
 
-- **Application news**: received, interview, offer or rejected. This works for any job site,
+- **Application news**, once a week: received, interview, offer or rejected. This works for any job site,
   including those you applied on yourself, without giving the app a password for them.
-- **Job alerts** from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. These
+- **Job alerts**, every hour, from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. These
   sites are never visited or scraped. An alert holds only a title, a company and a place, so its job is
   listed without a score. Alerts whose title, place or experience does not fit your preferences are left out.
 
@@ -14,7 +14,7 @@ emails, add one as an `.eml` file so the reader can be fixed.
 
 ## Your permission
 
-The agent asks on the Jobs and Applied pages: **May the agent check your email once a week?**
+The agent asks on the Jobs and Applied pages: **May the agent read your email?**
 
 - **Allow** takes you to Google's page, where you give the permission. The first check starts right after that.
 - **Not now** hides the question. You can still allow it later in **Settings**.
@@ -22,9 +22,15 @@ The agent asks on the Jobs and Applied pages: **May the agent check your email o
 Only the inbox you were asked about is read. If you choose another account on Google's page, the permission is given
 back and no email is read. To use another address, change **Email** under **Your details** in Settings.
 
-After that the inbox is opened once a week while the app is open, or when you press **Check now**. The hourly job search
-never opens it. A check missed while the app was closed runs when you open it. If a check fails, it is tried again
-after 6 hours.
+After that, while the app is open:
+
+- **Every hour** it opens only new emails from the job sites above. Each one is opened once, unless you change your
+  resume or the jobs you want. Then the last 14 days are read again, because other jobs may fit now.
+- **Once a week** it looks for application news.
+- **Check now** does both at once.
+
+You can change how often in **Settings**. Work missed while the app was closed is done when you open it. If it fails,
+alerts are tried again after an hour, and application news after 6 hours.
 
 ## One-time setup
 
@@ -70,7 +76,8 @@ Open an alert or an answer in your email, save it as an `.eml` file (in Gmail: *
 - The access is `gmail.readonly`. Google refuses any attempt to send, change or delete.
   Google has no narrower permission for reading only some senders, so the limit
   below is kept by RoleRadar's code.
-- For alerts it opens only email from the sites above, last 14 days. The list of senders is in `mail/alerts.py`.
+- For alerts it opens only email from the sites above, last 14 days. The list of senders is in `mail/alerts.py`. Some
+  sites send other email from the same address, such as newsletters. Those are opened too, but only job links are used.
 - For application news it opens emails from the last 60 days that mention an application, an interview, an
   offer letter or similar. Some will be unrelated. They are ignored, and only their Gmail number is kept.
   It does not open emails you sent.

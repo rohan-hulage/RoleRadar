@@ -2,9 +2,9 @@
 
 import sqlite3
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from roleradar.config import load_preferences, load_scoring, load_sources
 from roleradar.models import JobState, Preferences, Resume, ScoringConfig, SourcesConfig
@@ -18,7 +18,9 @@ class AppSettings(BaseModel):
     scoring: ScoringConfig
     sources: SourcesConfig
     search_every: Literal["hour", "day", "week", "never"] = "hour"
-    updates_every: Literal["week", "never"] = "week"  # Your email is never opened more often, unless you ask.
+    # Your email is opened only for these two, unless you ask.
+    alerts_every: Literal["hour", "day", "week", "never"] = "hour"  # Job alert emails, and no other email.
+    updates_every: Literal["week", "never"] = "week"  # News about your applications.
     ask_for_email: bool = True  # False after you answer "Not now" or disconnect.
     # The agent applies by itself where a form needs no account and nothing else from you.
     apply_alone: bool = True
@@ -26,6 +28,14 @@ class AppSettings(BaseModel):
     apply_min_score: float = Field(default=60, ge=0, le=100)
     applications_per_day: int = Field(default=50, ge=1, le=200)
     pay_lookups: int = Field(default=40, ge=0, le=100)  # Web searches for salaries, per job search.
+
+    @model_validator(mode="before")
+    @classmethod
+    def _keep_email_closed(cls, saved: Any) -> Any:
+        """In older versions one setting was for both kinds of email. If you turned it off, both stay off."""
+        if isinstance(saved, dict) and "alerts_every" not in saved and saved.get("updates_every") == "never":
+            return saved | {"alerts_every": "never"}
+        return saved
 
     @field_validator("updates_every", mode="before")
     @classmethod

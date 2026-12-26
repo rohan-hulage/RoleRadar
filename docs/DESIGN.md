@@ -14,7 +14,7 @@ flowchart LR
     Y -->|you send it| T
     F --> P[Salary search on the web, with Claude]
     P --> J
-    M[Your Gmail, read-only, once a week, if you allow it] -->|received, interview, offer, rejected| T
+    M[Your Gmail, read-only, if you allow it] -->|once a week: received, interview, offer, rejected| T
     M -->|Alerts from Naukri, LinkedIn and others| F
 ```
 
@@ -120,11 +120,11 @@ applications at the company and the role is not named, nothing changes and the l
 ## Regular work
 
 While the app is open it searches for jobs every hour, and the Jobs page updates by itself. Work it missed while closed starts
-when it opens. The activity list keeps only the last of the searches that found nothing new.
+when it opens. The activity list keeps only the last of the hourly runs that found nothing new.
 
-It opens your email once a week, for application news and job alerts together, and never during a job search. It
-asks first, and reads only the inbox of the address your applications are sent with. If Google ends the permission, it
-asks again. You can turn each of these off in Settings. See [EMAIL.md](EMAIL.md).
+It opens your email for two things, each in its own run: new job alerts every hour, and application news once a week. An
+alert is marked as read only after its jobs are listed, so a failure loses none. It asks first, and reads only the inbox
+of the address your applications are sent with. If Google ends the permission, it asks again. You can turn each of these off in Settings. See [EMAIL.md](EMAIL.md).
 
 ## Scoring
 

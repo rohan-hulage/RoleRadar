@@ -1,10 +1,16 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { api, type Application, type EmailView } from "./api";
+import { api, type Application, type EmailView, type Every } from "./api";
 import { useAction, useApi, useStartRun } from "./hooks";
-import { Button, daysSince, ErrorNote, Notice, Section, showDate } from "./ui";
+import { Button, daysSince, ErrorNote, Notice, Section, showDate, showTime } from "./ui";
 
 const NEWS_DAYS = 14;
+const HOW_OFTEN: Record<Every, string> = {
+  hour: "every hour",
+  day: "every day",
+  week: "every week",
+  never: "when you ask",
+};
 
 function useEmail() {
   const { data, reload } = useApi<EmailView>("/email");
@@ -31,12 +37,13 @@ export function EmailPermission() {
   return (
     <section aria-labelledby="email-question" className="rounded-lg border border-accent bg-surface p-5">
       <h2 id="email-question" className="font-semibold">
-        May the agent check your email once a week?
+        May the agent read your email?
       </h2>
       <div className="mt-2 max-w-prose space-y-2 text-sm">
         <p className="wrap-anywhere">
-          It looks in <strong className="font-semibold">{data.address}</strong>, the address on your applications, for
-          news about them: received, interview, offer or rejected. It then updates your applied jobs.
+          It looks in <strong className="font-semibold">{data.address}</strong>, the address on your applications.{" "}
+          {capital(HOW_OFTEN[data.alerts_every])} it reads new job alert emails and lists the jobs that fit you. Once a week
+          it looks for news about your applications: received, interview, offer or rejected.
         </p>
         <p className="text-muted">
           It can only read. It cannot send, change or delete email, and never sees your password. You can stop it at any
@@ -63,6 +70,8 @@ export function EmailPermission() {
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** When your email was last read, with a button to do it now. */
 export function EmailStatus() {
   const { data } = useApi<EmailView>("/email");
@@ -72,10 +81,11 @@ export function EmailStatus() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <p className="wrap-anywhere text-muted">
-          {data.next_check ? "The agent checks" : "The agent can check"} {data.address}
-          {data.next_check ? " once a week" : " when you ask"}.{" "}
-          {data.last_checked ? `Last check: ${showDate(data.last_checked)}. ` : "Not checked yet. "}
-          {data.next_check && `Next check: ${showDate(data.next_check)}.`}
+          The agent reads {data.address}. New job alerts: {HOW_OFTEN[data.alerts_every]}
+          {data.last_alerts && `, last at ${showTime(data.last_alerts)}`}. Application status:{" "}
+          {data.next_check ? "once a week" : "when you ask"}
+          {data.last_checked && `, last on ${showDate(data.last_checked)}`}
+          {data.next_check && `, next on ${showDate(data.next_check)}`}.
         </p>
         <Button disabled={updates.busy} onClick={() => updates.start("/updates")}>
           Check now
@@ -131,7 +141,7 @@ export function EmailSettings() {
     <div id="email" className="scroll-mt-6">
       <Section
         title="Email"
-        note="Once a week the agent reads your Gmail, if you allow it. It looks for news about your applications, and for new jobs in your alerts from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. Those sites do not let an app search them."
+        note="If you allow it, the agent reads two things in your Gmail. Every hour: new job alerts from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound, because those sites do not let an app search them. Once a week: news about your applications. You can change how often below, under What the agent does by itself."
       >
         <div className="space-y-4">
           {data.state === "not set up" && <Setup address={data.address} busy={busy} onFile={addClient} />}

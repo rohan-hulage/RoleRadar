@@ -3,8 +3,8 @@
 import os
 import tempfile
 import threading
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, closing
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from roleradar.activity import RunLog, Runner
+from roleradar.activity import NO_NEW_ALERTS, RunLog, Runner
 from roleradar.applicant import YES_OR_NO, Answers, Known, details_from
 from roleradar.applications import Application, Applications, Attempt, State, new_id
 from roleradar.apply import PageDidNotOpen, form_address
@@ -63,6 +63,7 @@ from roleradar.workflow import (
     applied_keys,
     find_jobs,
     look_up_pay,
+    read_new_alerts,
     read_updates,
     record_update,
     role_key,
@@ -153,7 +154,9 @@ class EmailView(BaseModel):
     address: str | None  # The inbox that is read, or the one the agent asks for.
     ask: bool  # Your permission is needed, and you have not said "Not now".
     problem: str | None
-    last_checked: datetime | None
+    alerts_every: str  # hour, day, week or never
+    last_alerts: datetime | None  # When job alert emails were last read.
+    last_checked: datetime | None  # When news about your applications was last read.
     next_check: datetime | None
 
 
@@ -288,25 +291,27 @@ class Services:
             return False
         self.matches.forget(forget_resume(self.checkpointer, name))
         self.applications.forget_thoughts()
+        self.applications.forget_seen_alerts()
         return True
 
     def start_search(self, title: str = "Find new jobs", find: Callable[[], Collected] | None = None) -> Run:
-        settings, resumes = self.app_settings(), self.settings.resumes()
-        if not resumes:
+        if not self.settings.resumes():
             raise HTTPException(409, "Add your resume first.")
-        inputs = job_inputs(settings, resumes)
+        kind = "import" if find else "search"  # Reading a file does not replace the regular search.
+        return self.runner.start(kind, title, lambda report: (self._search(find, report)[0], None))
+
+    def _search(self, find: Callable[[], Collected] | None, report: Report) -> tuple[str, bool]:
+        """Score the jobs that `find` gives, or those of every source. Says what was done, and if nothing is left to do."""
+        settings = self.app_settings()
+        inputs = job_inputs(settings, self.settings.resumes())
         sources = with_default_sources(settings.sources, inputs["preferences"].locations)
-        kind = "alerts" if find else "search"  # Reading an alert does not replace the regular search.
         find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
-
-        def work(report: Report) -> tuple[str, str | None]:
-            summary = self.workflow().search(find, sources.jobs_per_search, inputs, report)
-            if summary.problems and not summary.found:
-                raise WorkflowError("No source could be used. " + " ".join(summary.problems))
-            self.start_applying()  # In its own run, at the same time as the salaries below.
-            return f"{summary.describe()}{self.look_up_pay(settings.pay_lookups, report)}", None
-
-        return self.runner.start(kind, title, work)
+        summary = self.workflow().search(find, sources.jobs_per_search, inputs, report)
+        if summary.problems and not summary.found:
+            raise WorkflowError("No source could be used. " + " ".join(summary.problems))
+        self.start_applying()  # In its own run, at the same time as the salaries below.
+        done = f"{summary.describe()}{self.look_up_pay(settings.pay_lookups, report)}"
+        return done, not (summary.failures or summary.left_for_later)
 
     def look_up_pay(self, limit: int, report: Report) -> str:
         """For your best jobs first, because the number of web searches is limited."""
@@ -335,6 +340,8 @@ class Services:
             address=address,
             ask=settings.ask_for_email and not connected and address is not None,
             problem=self.email_problem,
+            alerts_every=settings.alerts_every,
+            last_alerts=self.log.last("alerts")[1],
             last_checked=checked,
             next_check=checked + PERIODS["week"] if weekly and checked else None,
         )
@@ -346,30 +353,65 @@ class Services:
         self.gmail.finish_sign_in(state, code)
         self.email_problem = None
         self.ask_for_email(True)  # So that you are asked again if Google ends the permission.
-        _, checked = self.log.last("updates")
-        if is_due(self.app_settings().updates_every, None, checked, datetime.now(UTC)):
+        self._read_due_email(after_failure=True)
+
+    def _read_due_email(self, after_failure: bool = False) -> None:
+        """Job alerts and news about your applications each have their own schedule."""
+        settings, now = self.app_settings(), datetime.now(UTC)
+
+        def due(every: str, kind: str) -> bool:
+            started, done = self.log.last(kind)
+            return is_due(every, None if after_failure else started, done, now)
+
+        if due(settings.updates_every, "updates"):
             self.start_updates()
+        if self.settings.resumes() and due(settings.alerts_every, "alerts"):
+            self.start_alerts()
+
+    @contextmanager
+    def _inbox(self) -> Iterator[None]:
+        """Remembers why, if Google has ended the permission."""
+        connected = self.gmail.connected
+        try:
+            yield
+        except SourceError as error:
+            if connected and not self.gmail.connected:
+                self.email_problem = str(error)
+            raise
 
     def start_updates(self) -> Run:
-        """The weekly visit to your inbox. It reads news about your applications, and job alerts if you get any."""
+        """Read news about your applications. Job alert emails have their own run."""
         if not self.gmail.connected:
             raise HTTPException(409, "Allow the agent to read your email first, in Settings.")
 
         def work(report: Report) -> tuple[str, str | None]:
-            try:
-                summary = read_updates(self.gmail, self.applications, report)
-                alerts = read_alerts(self.gmail.alerts())
-            except SourceError as error:
-                if not self.gmail.connected:
-                    self.email_problem = str(error)
-                raise
-            for problem in alerts.problems:
-                report("read job alerts", problem, None)
-            if alerts.jobs and self.settings.resumes():
-                self.start_search("Read job alerts from your email", lambda: Collected(jobs=alerts.jobs))
-            return summary, None
+            with self._inbox():
+                return read_updates(self.gmail, self.applications, report), None
 
         return self.runner.start("updates", "Check email for updates", work)
+
+    def start_alerts(self) -> Run:
+        """Read new job alert emails. No other email is opened."""
+
+        def work(report: Report) -> tuple[str, str | None]:
+            with self._inbox():
+                alerts, email_ids = read_new_alerts(self.gmail, self.applications)
+            for problem in alerts.problems:
+                report("read job alerts", problem, None)
+            finished = True
+            if alerts.jobs:
+                summary, finished = self._search(lambda: Collected(jobs=alerts.jobs), report)
+            elif email_ids:
+                one = len(email_ids) == 1
+                summary = f"Read {len(email_ids)} new email{'' if one else 's'} from job sites."
+                summary += f" {'It' if one else 'They'} had no jobs that can be used."
+            else:
+                summary = NO_NEW_ALERTS
+            if finished:  # Otherwise they are read again next time, so no job is lost.
+                self.applications.mark_alerts_seen(email_ids)
+            return summary, None
+
+        return self.runner.start("alerts", "Read job alerts from your email", work)
 
     # ----- Applying -----
 
@@ -455,8 +497,8 @@ class Services:
         wait = PERIODS["hour"] if started == done else RETRY_AFTER
         if not started or now - started >= wait:
             self.start_applying()
-        if self.gmail.connected and is_due(settings.updates_every, *self.log.last("updates"), now):
-            self.start_updates()
+        if self.gmail.connected:
+            self._read_due_email()
 
     def close(self) -> None:
         self._stopping.set()  # Ends any wait for you in an application form.
@@ -624,7 +666,11 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
 
     @app.post("/api/updates", status_code=202)
     def updates() -> Run:
-        return services.start_updates()
+        """Read your email now, for both kinds of news."""
+        run = services.start_updates()
+        if services.settings.resumes():
+            services.start_alerts()
+        return run
 
     @app.post("/api/emails", status_code=202)
     async def import_email(request: Request) -> Run:
@@ -686,6 +732,8 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
         looks_for_others = (before.preferences, before.scoring, before.sources) != (
             changed.preferences, changed.scoring, changed.sources,
         )  # fmt: skip
+        if looks_for_others:
+            services.applications.forget_seen_alerts()
         if looks_for_others and services.settings.resumes():
             services.start_search("Find jobs for your new settings")
         return settings()
@@ -696,6 +744,7 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
         content = await _read_body(request)
         resume = _read_upload(Path(name).name, content)
         services.settings.save_resume(resume, content)
+        services.applications.forget_seen_alerts()
         return _resume_info(resume, services)
 
     @app.delete("/api/resumes/{name}", status_code=204)

@@ -30,7 +30,7 @@ from roleradar.config import ConfigError
 from roleradar.graph import build_intake_graph, build_job_graph, inputs_id, match_from
 from roleradar.intake import clean_url, job_id
 from roleradar.llm import LLM, LLMError, PayFinder
-from roleradar.mail import Gmail, read_update
+from roleradar.mail import Gmail, read_alerts, read_update
 from roleradar.matches import Matches
 from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
@@ -163,7 +163,7 @@ def role_key(title: str | None, company: str | None) -> tuple[str, str] | None:
 
 
 def find_jobs(sources: SourcesConfig, preferences: Preferences, folder: Path) -> Collected:
-    """Every source except your email, which is read only once a week."""
+    """Every source except your email, which is read in its own run."""
     return collect_jobs(sources, folder / "cache", preferences)
 
 
@@ -268,7 +268,13 @@ def application_for(match: Match, sent_by: str, note: str = "", filled: dict[str
     )  # fmt: skip
 
 
-# ---------- Updates from email ----------
+# ---------- Your email ----------
+
+
+def read_new_alerts(gmail: Gmail, applications: Applications) -> tuple[Collected, list[str]]:
+    """The jobs in job alert emails that were not read before, and the IDs of all emails opened for it."""
+    emails = list(gmail.alerts(applications.seen_alerts()))
+    return read_alerts([message for _, message in emails if message]), [email_id for email_id, _ in emails]
 
 
 def read_updates(gmail: Gmail, applications: Applications, report: Report) -> str:

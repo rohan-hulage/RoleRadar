@@ -202,9 +202,10 @@ class FakeGoogle:
         return query
 
     def times_opened(self):
-        """How often the inbox was searched for news about applications."""
+        """How often the inbox was searched for news about applications, and for job alerts."""
         searched = [r.url.params.get("q", "") for r in self.requests if r.url.path.endswith("/messages")]
-        return sum("subject:application" in query for query in searched)
+        news = sum("subject:application" in query for query in searched)
+        return news, len(searched) - news
 
 
 def test_sign_in_asks_for_read_only_access_and_keeps_the_token_private(google):
@@ -251,11 +252,13 @@ def test_the_file_from_google_is_all_the_setup_needs(google, tmp_path, monkeypat
 
 def test_only_verified_alerts_are_returned_and_nothing_is_changed(google):
     google.connect()
-    assert google.gmail.alerts() == [PASSED + LINKEDIN]
+    assert list(google.gmail.alerts(set())) == [("1", None), ("0", PASSED + LINKEDIN)]
+    assert list(google.gmail.alerts({"0", "1"})) == []  # Each one is opened once.
     mail = [r for r in google.requests if r.url.host == "gmail.googleapis.com"]
     assert {r.method for r in mail} == {"GET"}
     query = mail[1].url.params["q"]  # After the check of which account it is.
     assert query.startswith("from:(jobalerts-noreply@linkedin.com OR naukri.com OR indeed.com") and "newer_than:14d" in query
+    assert "-from:indeedapply@indeed.com" in query  # About an application, so not for this.
 
 
 def test_application_emails_are_read_oldest_first_and_only_once(google):
@@ -268,7 +271,7 @@ def test_application_emails_are_read_oldest_first_and_only_once(google):
 def test_an_empty_inbox_is_fine(google):
     google.connect()
     google.inbox = []
-    assert google.gmail.alerts() == []
+    assert list(google.gmail.alerts(set())) == []
 
 
 def test_a_sign_in_that_was_not_started_here_is_refused(google):
@@ -299,10 +302,10 @@ def test_ended_access_and_gmail_errors_are_explained(google):
     google.connect()
     google.message_status = 403
     with pytest.raises(SourceError, match="Gmail API is turned on"):
-        google.gmail.alerts()
+        list(google.gmail.alerts(set()))
     google.token_reply = (400, {"error": "invalid_grant"})
     with pytest.raises(SourceError, match="Allow it again"):
-        google.gmail.alerts()
+        list(google.gmail.alerts(set()))
     assert not google.gmail.connected  # So the agent asks you again.
 
 
