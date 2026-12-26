@@ -14,9 +14,17 @@ flowchart LR
     Y -->|you send it| T
     F --> P[Salary search on the web, with Claude]
     P --> J
-    M[Your Gmail, read-only, if you allow it] -->|once a week: received, interview, offer, rejected| T
-    M -->|Alerts from Naukri, LinkedIn and others| F
+    M[Your Gmail, read-only, if you allow it] --> E[Email agent]
+    E -->|once a week: received, interview, offer, rejected| T
+    E -->|every hour: jobs in alerts from Naukri, LinkedIn and others| F
 ```
+
+There are two agents, each with its own queue and schedule, so neither waits for the other:
+
+- The **job agent** finds and scores jobs, applies, and fills in forms for you.
+- The **email agent** only reads email. It updates your applications, and gives the jobs in alerts to the job agent.
+
+Both follow fixed steps in code. No LLM decides what they do next.
 
 ## Code
 
@@ -24,7 +32,7 @@ flowchart LR
 |---|---|
 | `profile.py`, `places.py`, `roles.py` | Reads titles, city, education and skills from the resume, and decides whether a place or a kind of work suits you |
 | `sources/` | Official job APIs, with retries and a cache. `companies.py` lists companies hiring in India |
-| `mail/` | Read-only Gmail connection, job alert reader, application update reader |
+| `email_agent.py`, `mail/` | The email agent, with its read-only Gmail connection, job alert reader and application update reader |
 | `intake.py`, `graph.py` | The LangGraph workflow: duplicates, shortlist, extraction, evidence, score |
 | `evidence.py`, `scoring.py` | The resume line behind each requirement, and the score. Plain Python, no LLM |
 | `safety.py`, `grounding.py` | Withhold hidden instructions, and drop job facts the text does not support |
@@ -138,8 +146,8 @@ applications at the company and the role is not named, nothing changes and the l
 While the app is open it searches for jobs every hour, and the Jobs page updates by itself. Work it missed while closed starts
 when it opens. The activity list keeps only the last of the hourly runs that found nothing new.
 
-It opens your email for two things, each in its own run: new job alerts every hour, and application news once a week. An
-alert is marked as read only after its jobs are listed, so a failure loses none. It asks first, and reads only the inbox
+The email agent opens your email for two things, each in its own run: new job alerts every hour, and application news once a
+week. An alert counts as read only once the job agent has scored its jobs, so a failure loses none. It asks first, and reads only the inbox
 of the address your applications are sent with. If Google ends the permission, it asks again. You can turn each of these off in Settings. See [EMAIL.md](EMAIL.md).
 
 ## Scoring

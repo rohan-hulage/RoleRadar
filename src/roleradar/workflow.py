@@ -1,4 +1,4 @@
-"""The agent's work: find and score jobs, look up what they pay, apply, and read application updates."""
+"""The job agent's work: find and score jobs, look up what they pay, and apply."""
 
 import threading
 from collections.abc import Callable
@@ -15,7 +15,6 @@ from roleradar.applications import (
     Application,
     Applications,
     Attempt,
-    EmailUpdate,
     new_id,
 )
 from roleradar.apply import (
@@ -31,7 +30,6 @@ from roleradar.config import ConfigError
 from roleradar.graph import build_intake_graph, build_job_graph, inputs_id, match_from
 from roleradar.intake import clean_url, job_id
 from roleradar.llm import LLM, LLMError, PayFinder
-from roleradar.mail import Gmail, read_alerts, read_update
 from roleradar.matches import Matches
 from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
@@ -287,32 +285,6 @@ def application_for(match: Match, sent_by: str, note: str = "", filled: dict[str
         id=new_id(), state="applied", applied_by=sent_by, applied_on=today, updated_on=today, note=note,
         filled=filled or {}, **shared,
     )  # fmt: skip
-
-
-# ---------- Your email ----------
-
-
-def read_new_alerts(gmail: Gmail, applications: Applications) -> tuple[Collected, list[str]]:
-    """The jobs in job alert emails that were not read before, and the IDs of all emails opened for it."""
-    emails = list(gmail.alerts(applications.seen_alerts()))
-    return read_alerts([message for _, message in emails if message]), [email_id for email_id, _ in emails]
-
-
-def read_updates(gmail: Gmail, applications: Applications, report: Report) -> str:
-    """Read new emails about applications. Each email is read once."""
-    read = changed = 0
-    for email_id, message in gmail.updates(applications.seen_emails()):
-        read += 1
-        if update := read_update(message):
-            changed += record_update(update, applications, report)
-        applications.mark_seen(email_id)
-    return f"Read {read} new emails and updated {changed} applications."
-
-
-def record_update(update: EmailUpdate, applications: Applications, report: Report) -> bool:
-    application, what = applications.apply_update(update)
-    report("read email", what, update.title)
-    return application is not None
 
 
 # ---------- Words for the activity screen ----------

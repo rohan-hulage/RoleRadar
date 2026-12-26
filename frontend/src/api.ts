@@ -116,9 +116,11 @@ export interface JobView {
   your_years: number | null;
 }
 
+export type Agent = "Job agent" | "Email agent";
 export interface Run {
   run_id: string;
   kind: string;
+  agent: Agent;
   title: string;
   status: "queued" | "running" | "done" | "failed";
   summary: string;

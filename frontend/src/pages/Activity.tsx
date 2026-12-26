@@ -1,14 +1,19 @@
 import { Link, useParams } from "react-router";
-import { isActive, type Run } from "../api";
+import { type Agent, type EmailView, isActive, type Run } from "../api";
 import { useApi } from "../hooks";
-import { buttonStyle, Empty, ErrorNote, Loading, Page, Section, words } from "../ui";
+import { buttonStyle, Empty, ErrorNote, Loading, Page, Section, showTime, words } from "../ui";
 
 const INTAKE = ["collect", "remove_duplicates_and_expired", "shortlist"];
 const SCORING = ["extract", "find_evidence", "score", "recommend"];
 const STEPS: Record<string, string[]> = {
   search: [...INTAKE, ...SCORING],
   import: [...INTAKE, ...SCORING],
+  "alert jobs": [...INTAKE, ...SCORING],
   form: ["open form", "attach resume", "fill in form", "wait for you"],
+};
+const AGENTS: Record<Agent, string> = {
+  "Job agent": "Finds jobs, scores them against your resume, applies where it can, and fills in forms for you.",
+  "Email agent": "Reads job alerts and updates on your applications. It gives the jobs to the job agent. It cannot send or change email.",
 };
 const STATUS = { queued: "Waiting for its turn", running: "Running", done: "Finished", failed: "Failed" };
 
@@ -20,6 +25,7 @@ export function Activity() {
     <Page title="Agent activity">
       <ErrorNote>{runs.error}</ErrorNote>
       {!runs.data && !runs.error && <Loading />}
+      {runs.data && <Agents runs={runs.data} />}
       {runs.data?.length === 0 && <Empty>Nothing has run yet. Add your resume to start.</Empty>}
       {selected && (
         <div className="grid items-start gap-6 lg:grid-cols-[1fr_16rem]">
@@ -36,7 +42,7 @@ export function Activity() {
                   >
                     <span className="block truncate">{run.title}</span>
                     <span className="text-muted">
-                      {STATUS[run.status]}, {new Date(run.started_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      {run.agent}. {STATUS[run.status]}, {new Date(run.started_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                     </span>
                   </Link>
                 </li>
@@ -49,6 +55,43 @@ export function Activity() {
   );
 }
 
+/** Who does what, and what each one is doing now. */
+function Agents({ runs }: { runs: Run[] }) {
+  const { data: email } = useApi<EmailView>("/email", undefined, 60);
+  return (
+    <section aria-label="Your agents" className="grid gap-4 sm:grid-cols-2">
+      {(Object.keys(AGENTS) as Agent[]).map((name) => {
+        const own = runs.filter((run) => run.agent === name);
+        const run = own.find((item) => item.status === "running") ?? own[0];
+        const needsYou = name === "Email agent" && email && email.state !== "connected";
+        return (
+          <div key={name} className="rounded-lg border border-line bg-surface p-5">
+            <h2 className="font-semibold">{name}</h2>
+            <p className="mt-1 text-sm text-muted">{AGENTS[name]}</p>
+            <p className="mt-3 text-sm wrap-anywhere">
+              {needsYou ? (
+                <Link to="/settings#email" className="text-accent underline underline-offset-2">
+                  Needs your permission to read your email
+                </Link>
+              ) : !run ? (
+                "Has not run yet."
+              ) : (
+                <>
+                  <strong className="font-semibold">{isActive(run) ? "Working now:" : "Last work:"}</strong>{" "}
+                  <Link to={`/activity/${run.run_id}`} className="text-accent underline underline-offset-2">
+                    {run.title}
+                  </Link>
+                  {!isActive(run) && `, ${showTime(run.started_at)}`}
+                </>
+              )}
+            </p>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function RunView({ id }: { id: string }) {
   const { data: run, error } = useApi<Run>(`/runs/${id}`, isActive);
   if (!run) return error ? <ErrorNote>{error}</ErrorNote> : <Loading />;
@@ -56,6 +99,7 @@ function RunView({ id }: { id: string }) {
     <div className="min-w-0 space-y-6">
       <Section title={run.title}>
         <div aria-live="polite">
+          <p className="mb-1 text-sm text-muted">{run.agent}</p>
           <p className={run.status === "failed" ? "text-bad" : ""}>
             <strong className="font-semibold">{STATUS[run.status]}.</strong>{" "}
             <span className="text-ink wrap-anywhere">{run.summary}</span>
@@ -64,12 +108,12 @@ function RunView({ id }: { id: string }) {
         {STEPS[run.kind] && <StepList run={run} />}
         {run.status === "done" && (
           <div className="mt-5 flex flex-wrap gap-2">
-            {["search", "alerts", "import", "apply", "form"].includes(run.kind) && (
+            {["search", "alerts", "alert jobs", "import", "apply", "form"].includes(run.kind) && (
               <Link to="/" className={buttonStyle()}>
                 See your jobs
               </Link>
             )}
-            {!["search", "alerts", "import"].includes(run.kind) && (
+            {!["search", "alerts", "alert jobs", "import"].includes(run.kind) && (
               <Link to="/applications" className={buttonStyle()}>
                 See applied jobs
               </Link>
@@ -102,7 +146,7 @@ function StepList({ run }: { run: Run }) {
   const steps = STEPS[run.kind] ?? [];
   const last = run.events.findLast((event) => steps.includes(event.step)); // Some events are only notes.
   const position = last ? steps.indexOf(last.step) : -1;
-  const nextJob = ["search", "alerts"].includes(run.kind) && isActive(run) && position === steps.length - 1;
+  const nextJob = ["search", "alert jobs"].includes(run.kind) && isActive(run) && position === steps.length - 1;
   const doneUpTo = nextJob ? INTAKE.length - 1 : position;
   return (
     <ol className="mt-5 space-y-2">

@@ -5,11 +5,18 @@ import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
 
+const WORKING: Record<string, string> = {
+  search: "The job agent is looking for jobs.",
+  "alert jobs": "The job agent is scoring the jobs from your alerts.",
+  apply: "The job agent is applying to jobs.",
+  alerts: "The email agent is reading your job alerts.",
+};
+
 export function Jobs() {
   const { data, error, reload } = useApi<JobsView>("/jobs", undefined, 60);
   const runs = useApi<Run[]>("/runs", (list) => list.some(isActive), 30);
   const search = useStartRun();
-  const active = runs.data?.filter((run) => isActive(run) && ["search", "alerts", "apply"].includes(run.kind)) ?? [];
+  const active = runs.data?.filter((run) => isActive(run) && run.kind in WORKING) ?? [];
   const finished = runs.data?.find((run) => !isActive(run))?.run_id;
   useEffect(() => {
     if (finished) reload(); // The agent may have found new jobs or applied to some.
@@ -60,7 +67,7 @@ export function Jobs() {
       ))}
       {active.map((run) => (
         <Notice key={run.run_id}>
-          {run.kind === "apply" ? "The agent is applying to jobs." : "The agent is looking for jobs."}{" "}
+          {WORKING[run.kind]}{" "}
           <Link to={`/activity/${run.run_id}`} className="underline underline-offset-2">
             Watch it work
           </Link>

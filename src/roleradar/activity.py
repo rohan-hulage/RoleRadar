@@ -40,7 +40,7 @@ class RunLog(Store):
     def recent(self, limit: int = 20) -> list[Run]:
         """Latest first. Of the hourly work that found nothing, only the last one of each kind is worth showing."""
         found_nothing = (
-            "kind IN ('search', 'alerts') AND status = 'done'"
+            "kind IN ('search', 'alerts', 'alert jobs') AND status = 'done'"
             f" AND (summary LIKE 'Looked at % jobs and added 0 for you.%' OR summary = '{NO_NEW_ALERTS}')"
         )
         rows = self._run(
@@ -82,8 +82,10 @@ class RunLog(Store):
 class Runner:
     def __init__(self, log: RunLog) -> None:
         self._log = log
-        # In each lane runs take turns. Forms opened for you have their own, because they can wait a long time.
-        self._lanes = {name: ThreadPoolExecutor(size) for name, size in {"main": 1, "apply": 1, "form": FORMS_AT_ONCE}.items()}
+        # In each lane runs take turns. The email agent has its own, and gives jobs to the main one, so it is closed first.
+        # Forms opened for you have their own too, because they can wait a long time.
+        sizes = {"Email agent": 1, "main": 1, "apply": 1, "form": FORMS_AT_ONCE}
+        self._lanes = {name: ThreadPoolExecutor(size) for name, size in sizes.items()}
         log.close_interrupted()
 
     def start(self, kind: str, title: str, work: Work, job_id: str | None = None) -> Run:
@@ -92,7 +94,8 @@ class Runner:
             if (run.kind, run.title, run.job_id) == (kind, title, job_id):
                 return run
         run = self._new(kind, title, job_id, "queued")
-        self._lanes.get(kind, self._lanes["main"]).submit(self._do, run, work)
+        lane = self._lanes.get(run.agent) or self._lanes.get(kind) or self._lanes["main"]
+        lane.submit(self._do, run, work)
         return run
 
     def close(self) -> None:

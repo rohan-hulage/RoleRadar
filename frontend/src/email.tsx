@@ -37,7 +37,7 @@ export function EmailPermission() {
   return (
     <section aria-labelledby="email-question" className="rounded-lg border border-accent bg-surface p-5">
       <h2 id="email-question" className="font-semibold">
-        May the agent read your email?
+        May the email agent read your email?
       </h2>
       <div className="mt-2 max-w-prose space-y-2 text-sm">
         <p className="wrap-anywhere">
@@ -81,7 +81,7 @@ export function EmailStatus() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <p className="wrap-anywhere text-muted">
-          The agent reads {data.address}. New job alerts: {HOW_OFTEN[data.alerts_every]}
+          The email agent reads {data.address}. New job alerts: {HOW_OFTEN[data.alerts_every]}
           {data.last_alerts && `, last at ${showTime(data.last_alerts)}`}. Application status:{" "}
           {data.next_check ? "once a week" : "when you ask"}
           {data.last_checked && `, last on ${showDate(data.last_checked)}`}
@@ -134,14 +134,14 @@ export function EmailSettings() {
   const disconnect = () =>
     run(async () => {
       const { problems } = await api<{ problems: string[] }>("POST", "/email/disconnect");
-      setNote(problems[0] ?? "Disconnected. The agent no longer reads your email.");
+      setNote(problems[0] ?? "Disconnected. The email agent no longer reads your email.");
       reload();
     });
   return (
     <div id="email" className="scroll-mt-6">
       <Section
-        title="Email"
-        note="If you allow it, the agent reads two things in your Gmail. Every hour: new job alerts from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound, because those sites do not let an app search them. Once a week: news about your applications. You can change how often below, under What the agent does by itself."
+        title="Email agent"
+        note="If you allow it, this agent reads two things in your Gmail. Every hour: new job alerts from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound, because those sites do not let an app search them. Once a week: news about your applications. You can change how often below, under What the agents do by themselves."
       >
         <div className="space-y-4">
           {data.state === "not set up" && <Setup address={data.address} busy={busy} onFile={addClient} />}

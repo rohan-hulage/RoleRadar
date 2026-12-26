@@ -170,7 +170,7 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
         });
       }}
     >
-      <Section title="What the agent does by itself" note="Only while this app is open. Work it missed starts when you open it.">
+      <Section title="What the agents do by themselves" note="Only while this app is open. Work it missed starts when you open it.">
         <div className="flex flex-wrap gap-5">
           <Often label="Look for new jobs" value={settings.search_every} onChange={(search_every) => change({ search_every })} />
           <Often

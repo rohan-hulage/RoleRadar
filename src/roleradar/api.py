@@ -4,8 +4,8 @@ import os
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, closing, contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
@@ -18,14 +18,15 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from roleradar.activity import FORMS_AT_ONCE, NO_NEW_ALERTS, RunLog, Runner
-from roleradar.applicant import YES_OR_NO, Answers, Known, details_from
+from roleradar.activity import FORMS_AT_ONCE, RunLog, Runner
+from roleradar.applicant import YES_OR_NO, Answers, Known
 from roleradar.applications import Application, Applications, Attempt, State, new_id
 from roleradar.apply import PageDidNotOpen, form_address
 from roleradar.assistant import Assistant
 from roleradar.autopilot import Autopilot
 from roleradar.choices import is_one_time, plain
 from roleradar.config import ConfigError, data_dir
+from roleradar.email_agent import SCORING, EmailAgent, EmailView
 from roleradar.graph import forget_resume, make_checkpointer
 from roleradar.intake import still_suits
 from roleradar.llm import LLM, MockLLM, make_form_reader, make_llm, make_pay_finder
@@ -37,6 +38,7 @@ from roleradar.models import (
     Match,
     Preferences,
     Question,
+    RawJob,
     Recommendation,
     Resume,
     ResumeEvidence,
@@ -51,7 +53,6 @@ from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
 from roleradar.sources import Collected, adzuna_key
 from roleradar.sources.companies import INDIA
-from roleradar.sources.http import SourceError
 from roleradar.storage import connect
 from roleradar.workflow import (
     KNOWN_ERRORS,
@@ -64,9 +65,6 @@ from roleradar.workflow import (
     applied_keys,
     find_jobs,
     look_up_pay,
-    read_new_alerts,
-    read_updates,
-    record_update,
     role_key,
 )
 
@@ -158,17 +156,6 @@ class SettingsView(BaseModel):
     adzuna: bool  # Your free key is in .env.
 
 
-class EmailView(BaseModel):
-    state: Literal["not set up", "ready", "connected"]
-    address: str | None  # The inbox that is read, or the one the agent asks for.
-    ask: bool  # Your permission is needed, and you have not said "Not now".
-    problem: str | None
-    alerts_every: str  # hour, day, week or never
-    last_alerts: datetime | None  # When job alert emails were last read.
-    last_checked: datetime | None  # When news about your applications was last read.
-    next_check: datetime | None
-
-
 class AnswersView(BaseModel):
     details: dict[str, str | None]  # What forms often ask for, from your resume or your answers.
     saved: dict[str, str]
@@ -204,8 +191,9 @@ class Services:
         self.pay = PayReports(self._connections[5])
         self.runner = Runner(self.log)
         self.applications.close_attempts()
-        self.gmail = Gmail(folder)
-        self.email_problem: str | None = None  # Why there is no permission: a failed sign-in, or Google ended it.
+        self.email = EmailAgent(
+            Gmail(folder), self.settings, config_dir, self.applications, self.log, self.runner, self.score_alert_jobs
+        )
         self._stopping = threading.Event()
 
     # ----- Reading -----
@@ -319,6 +307,17 @@ class Services:
         kind = "import" if find else "search"  # Reading a file does not replace the regular search.
         return self.runner.start(kind, title, lambda report: (self._search(find, report)[0], None))
 
+    def score_alert_jobs(self, jobs: list[RawJob], scored: Callable[[], None]) -> None:
+        """The email agent found these in your job alerts. It is told once nothing is left to do for them."""
+
+        def work(report: Report) -> tuple[str, str | None]:
+            summary, finished = self._search(lambda: Collected(jobs=jobs), report)
+            if finished:
+                scored()
+            return summary, None
+
+        self.runner.start(SCORING, "Score the jobs from your alerts", work)
+
     def _search(self, find: Callable[[], Collected] | None, report: Report) -> tuple[str, bool]:
         """Score the jobs that `find` gives, or those of every source. Says what was done, and if nothing is left to do."""
         settings = self.app_settings()
@@ -340,97 +339,6 @@ class Services:
         wanted = self.pay.missing(self.open_jobs(), date.today(), limit)
         found = look_up_pay(wanted, self.pay, finder, date.today(), self._stopping, report)
         return f" Found the salary of {found} of {len(wanted)} roles on the web." if wanted else ""
-
-    # ----- Email -----
-
-    def email_address(self) -> str | None:
-        """The address your applications are sent with: the one in your resume, unless you changed it."""
-        resumes = self.settings.resumes()
-        details = details_from(resumes[0]) if resumes else {}
-        return self.applications.answers().get("Email") or details.get("Email")
-
-    def email_view(self) -> EmailView:
-        settings, connected = self.app_settings(), self.gmail.connected
-        address = self.gmail.address or self.email_address()
-        _, checked = self.log.last("updates")
-        weekly = connected and settings.updates_every == "week"
-        return EmailView(
-            state="connected" if connected else "ready" if self.gmail.configured else "not set up",
-            address=address,
-            ask=settings.ask_for_email and not connected and address is not None,
-            problem=self.email_problem,
-            alerts_every=settings.alerts_every,
-            last_alerts=self.log.last("alerts")[1],
-            last_checked=checked,
-            next_check=checked + PERIODS["week"] if weekly and checked else None,
-        )
-
-    def ask_for_email(self, ask: bool) -> None:
-        self.settings.save(self.app_settings().model_copy(update={"ask_for_email": ask}))
-
-    def finish_email_sign_in(self, state: str, code: str | None) -> None:
-        self.gmail.finish_sign_in(state, code)
-        self.email_problem = None
-        self.ask_for_email(True)  # So that you are asked again if Google ends the permission.
-        self._read_due_email(after_failure=True)
-
-    def _read_due_email(self, after_failure: bool = False) -> None:
-        """Job alerts and news about your applications each have their own schedule."""
-        settings, now = self.app_settings(), datetime.now(UTC)
-
-        def due(every: str, kind: str) -> bool:
-            started, done = self.log.last(kind)
-            return is_due(every, None if after_failure else started, done, now)
-
-        if due(settings.updates_every, "updates"):
-            self.start_updates()
-        if self.settings.resumes() and due(settings.alerts_every, "alerts"):
-            self.start_alerts()
-
-    @contextmanager
-    def _inbox(self) -> Iterator[None]:
-        """Remembers why, if Google has ended the permission."""
-        connected = self.gmail.connected
-        try:
-            yield
-        except SourceError as error:
-            if connected and not self.gmail.connected:
-                self.email_problem = str(error)
-            raise
-
-    def start_updates(self) -> Run:
-        """Read news about your applications. Job alert emails have their own run."""
-        if not self.gmail.connected:
-            raise HTTPException(409, "Allow the agent to read your email first, in Settings.")
-
-        def work(report: Report) -> tuple[str, str | None]:
-            with self._inbox():
-                return read_updates(self.gmail, self.applications, report), None
-
-        return self.runner.start("updates", "Check email for updates", work)
-
-    def start_alerts(self) -> Run:
-        """Read new job alert emails. No other email is opened."""
-
-        def work(report: Report) -> tuple[str, str | None]:
-            with self._inbox():
-                alerts, email_ids = read_new_alerts(self.gmail, self.applications)
-            for problem in alerts.problems:
-                report("read job alerts", problem, None)
-            finished = True
-            if alerts.jobs:
-                summary, finished = self._search(lambda: Collected(jobs=alerts.jobs), report)
-            elif email_ids:
-                one = len(email_ids) == 1
-                summary = f"Read {len(email_ids)} new email{'' if one else 's'} from job sites."
-                summary += f" {'It' if one else 'They'} had no jobs that can be used."
-            else:
-                summary = NO_NEW_ALERTS
-            if finished:  # Otherwise they are read again next time, so no job is lost.
-                self.applications.mark_alerts_seen(email_ids)
-            return summary, None
-
-        return self.runner.start("alerts", "Read job alerts from your email", work)
 
     # ----- Applying -----
 
@@ -521,8 +429,6 @@ class Services:
         wait = PERIODS["hour"] if started == done else RETRY_AFTER
         if not started or now - started >= wait:
             self.start_applying()
-        if self.gmail.connected:
-            self._read_due_email()
 
     def close(self) -> None:
         self._stopping.set()  # Ends any wait for you in an application form.
@@ -534,15 +440,16 @@ class Services:
 def create_app(folder: Path | None = None, config_dir: Path = Path("config"), scheduled: bool = True) -> FastAPI:
     load_dotenv(Path(".env"))
     services = Services(folder or data_dir(), config_dir)
-    scheduler = Scheduler(services.start_due_work)
+    schedulers = [Scheduler(services.start_due_work), Scheduler(services.email.start_due_work)]  # One for each agent.
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         with closing(services):
-            if scheduled:
+            for scheduler in schedulers if scheduled else []:
                 scheduler.start()
             yield
-            scheduler.stop()
+            for scheduler in schedulers:
+                scheduler.stop()
 
     app = FastAPI(title="RoleRadar", lifespan=lifespan)
     app.state.services = services
@@ -707,9 +614,9 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
     @app.post("/api/updates", status_code=202)
     def updates() -> Run:
         """Read your email now, for both kinds of news."""
-        run = services.start_updates()
+        run = services.email.start_updates()
         if services.settings.resumes():
-            services.start_alerts()
+            services.email.start_alerts()
         return run
 
     @app.post("/api/emails", status_code=202)
@@ -719,12 +626,7 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
         if (alerts := read_alerts([message])).jobs:
             return services.start_search(f"Read {alerts.jobs[0].source} alert", lambda: alerts)
         if update := read_update(message):
-
-            def work(report: Report) -> tuple[str, str | None]:
-                changed = record_update(update, services.applications, report)
-                return "Your applications are updated." if changed else "Nothing changed. See the log.", None
-
-            return services.runner.start("email", f"Read email from {update.company}", work)
+            return services.email.start_file(update)
         raise HTTPException(
             422, "Nothing was found. Choose a LinkedIn or Naukri job alert, or an email about an application, as .eml."
         )
@@ -788,33 +690,33 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
 
     @app.get("/api/email")
     def email() -> EmailView:
-        return services.email_view()
+        return services.email.view()
 
     @app.put("/api/email/client")
     async def add_google_client(request: Request) -> EmailView:
         """The file Google gives you in the one-time setup, sent as the request body."""
-        services.gmail.save_client(await _read_body(request))
-        services.email_problem = None
-        return services.email_view()
+        services.email.gmail.save_client(await _read_body(request))
+        services.email.problem = None
+        return services.email.view()
 
     @app.post("/api/email/connect")
     def connect_email(request: Request) -> SignIn:
-        address = services.email_address()
+        address = services.email.address()
         if address is None:
             raise HTTPException(409, "Your resume shows no email address. Add it in Settings, under Your details.")
-        services.email_problem = None
+        services.email.problem = None
         # Google only sends people back to this exact form of address.
-        return SignIn(url=services.gmail.sign_in_url(f"http://127.0.0.1:{request.url.port or 80}", address))
+        return SignIn(url=services.email.gmail.sign_in_url(f"http://127.0.0.1:{request.url.port or 80}", address))
 
     @app.post("/api/email/decline")
     def decline_email() -> EmailView:
-        services.ask_for_email(False)
-        return services.email_view()
+        services.email.ask(False)
+        return services.email.view()
 
     @app.post("/api/email/disconnect")
     def disconnect_email() -> Problems:
-        services.ask_for_email(False)
-        if services.gmail.disconnect():
+        services.email.ask(False)
+        if services.email.gmail.disconnect():
             return Problems(problems=[])
         return Problems(
             problems=["Disconnected here, but Google could not be told. Remove it at myaccount.google.com/connections."]
@@ -826,9 +728,9 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
         if state is None:
             return _page()
         try:
-            services.finish_email_sign_in(state, code)
+            services.email.finish_sign_in(state, code)
         except ConfigError as error:
-            services.email_problem = str(error)
+            services.email.problem = str(error)
             return RedirectResponse("/settings#email", 303)
         return RedirectResponse("/applications", 303)
 

@@ -598,7 +598,7 @@ def test_a_run_cut_off_by_a_restart_is_not_left_running(tmp_path, client):
 def google(ready, tmp_path, monkeypatch):
     """Google's replies are pretended, and the one-time setup is done."""
     fake = FakeGoogle(tmp_path)
-    ready.app.state.services.gmail = fake.gmail
+    ready.app.state.services.email.gmail = fake.gmail
     ready.put("/api/email/client", content=b'{"installed": {"client_id": "id", "client_secret": "test-secret"}}')
     return fake
 
@@ -647,16 +647,17 @@ def test_after_you_allow_it_application_news_is_read_once_a_week_only(ready, goo
     last, following = (datetime.fromisoformat(view[name]) for name in ("last_checked", "next_check"))
     assert view["state"] == "connected" and not view["ask"] and following - last == timedelta(days=7)
     requests = len(google.requests)
-    search(ready)  # The hourly search does not open your email.
+    search(ready)  # The hourly work of the job agent does not open your email.
     ready.app.state.services.start_due_work()
+    ready.app.state.services.email.start_due_work()
     wait_until_idle(ready)
     assert len(google.requests) == requests and google.times_opened() == (1, 1)
     pass_time(ready, hours=1)
-    ready.app.state.services.start_due_work()
+    ready.app.state.services.email.start_due_work()
     wait_until_idle(ready)
     assert google.times_opened() == (1, 2)  # Only the job alerts are read every hour.
     pass_time(ready, hours=24 * 7)
-    ready.app.state.services.start_due_work()
+    ready.app.state.services.email.start_due_work()
     wait_until_idle(ready)
     assert google.times_opened() == (2, 3)
 
@@ -669,14 +670,20 @@ def pass_time(client, hours):
 
 
 def read_alerts_again(client):
-    client.app.state.services.start_alerts()
-    return next(run for run in wait_until_idle(client) if run["kind"] == "alerts")
+    client.app.state.services.email.start_alerts()
+    return latest(client, "alerts")
+
+
+def latest(client, kind):
+    return next(run for run in wait_until_idle(client) if run["kind"] == kind)
 
 
 def test_each_alert_email_is_opened_once_until_you_want_other_jobs(ready, google):
     google.inbox = [PASSED + ALERT, mail("Your weekly digest", "Tips", sender="Naukri <info@naukri.com>")]
     allow(ready)
-    assert "added 3 for you" in next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
+    read, scored = latest(ready, "alerts"), latest(ready, "alert jobs")
+    assert (read["agent"], read["summary"]) == ("Email agent", "Read 2 new emails from job sites. Gave 3 jobs to the job agent.")
+    assert scored["agent"] == "Job agent" and "added 3 for you" in scored["summary"]
     opened = [r.url.path for r in google.requests].count("/gmail/v1/users/me/messages/0")
     quiet = [read_alerts_again(ready) for _ in range(3)]
     assert {run["summary"] for run in quiet} == {"No new job alert emails."}
@@ -688,7 +695,7 @@ def test_each_alert_email_is_opened_once_until_you_want_other_jobs(ready, google
     settings["preferences"]["titles"] = ["Backend Engineer"]
     ready.put("/api/settings", json=settings)
     wait_until_idle(ready)
-    assert "Looked at" in read_alerts_again(ready)["summary"]
+    assert "Gave 3 jobs" in read_alerts_again(ready)["summary"]
 
 
 def test_alerts_are_read_again_if_their_jobs_could_not_be_scored(ready, google, monkeypatch):
@@ -696,8 +703,44 @@ def test_alerts_are_read_again_if_their_jobs_could_not_be_scored(ready, google, 
     with monkeypatch.context() as broken:
         broken.setattr(MockLLM, "extract_job", failing_llm)
         allow(ready)
-        assert "added 0 for you" in next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
-    assert "added 3 for you" in read_alerts_again(ready)["summary"]
+        assert "added 0 for you" in latest(ready, "alert jobs")["summary"]
+    assert "Gave 3 jobs" in read_alerts_again(ready)["summary"]
+    assert "added 3 for you" in latest(ready, "alert jobs")["summary"]
+    assert read_alerts_again(ready)["summary"] == "No new job alert emails."
+
+
+def test_the_two_agents_do_not_wait_for_each_other(ready, google, monkeypatch):
+    searching, go_on = Event(), Event()
+
+    def long_search(*_):
+        searching.set()
+        go_on.wait(5)
+        return Collected(jobs=[STRONG])
+
+    monkeypatch.setattr(workflow, "collect_jobs", long_search)
+    google.inbox = [PASSED + ALERT]
+    ready.post("/api/search")
+    assert searching.wait(5)
+    allow(ready)
+
+    def runs():
+        return {run["kind"]: run["status"] for run in ready.get("/api/runs").json()}
+
+    for _ in range(200):
+        if runs().get("alerts") == runs().get("updates") == "done":
+            break
+        time.sleep(0.02)
+    assert runs() == {"search": "running", "updates": "done", "alerts": "done", "alert jobs": "queued"}
+    # Until the jobs are scored, their emails are not read a second time.
+    opened = google.times_opened()
+    ready.app.state.services.email.start_alerts()
+    for _ in range(200):
+        if runs()["alerts"] == "done":
+            break
+        time.sleep(0.02)
+    assert google.times_opened() == opened
+    go_on.set()
+    assert "added 3 for you" in latest(ready, "alert jobs")["summary"]
 
 
 def failing_llm(*_, **__):
@@ -707,7 +750,7 @@ def failing_llm(*_, **__):
 def test_alerts_without_verified_senders_or_jobs_add_nothing(ready, google):
     google.inbox = [ALERT]  # Gmail did not confirm who sent it.
     allow(ready)
-    summary = next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")["summary"]
+    summary = latest(ready, "alerts")["summary"]
     assert summary == "Read 1 new email from job sites. It had no jobs that can be used." and not jobs(ready)
 
 
@@ -726,7 +769,7 @@ def test_the_agent_asks_again_when_google_ends_the_permission(ready, google):
     wait_until_idle(ready)
     google.token_reply = (400, {"error": "invalid_grant"})
     assert finish(ready, ready.post("/api/updates"))["status"] == "failed"
-    alerts = next(run for run in wait_until_idle(ready) if run["kind"] == "alerts")
+    alerts = latest(ready, "alerts")
     assert alerts["status"] == "failed" and "no permission" in alerts["summary"]
     view = ready.get("/api/email").json()
     assert (view["state"], view["ask"]) == ("ready", True) and "Allow it again" in view["problem"]

@@ -5,7 +5,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal, TypedDict
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 
 class WorkMode(StrEnum):
@@ -255,7 +255,7 @@ class Run(BaseModel):
     """One piece of agent work, shown on the activity screen."""
 
     run_id: str
-    kind: str  # search, alerts, import, apply, form, updates or email
+    kind: str  # search, import, alert jobs, apply or form. For the email agent: alerts, updates or email.
     title: str
     status: Literal["queued", "running", "done", "failed"]
     summary: str = ""
@@ -263,6 +263,11 @@ class Run(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     events: list[RunEvent] = []
+
+    @computed_field
+    @property
+    def agent(self) -> Literal["Job agent", "Email agent"]:
+        return "Email agent" if self.kind in ("alerts", "updates", "email") else "Job agent"
 
 
 # ---------- LangGraph state ----------

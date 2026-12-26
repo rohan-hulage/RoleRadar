@@ -1,6 +1,7 @@
 # Email
 
-If you allow it, RoleRadar reads the Gmail inbox of the address in your resume. It looks for two things:
+The **email agent** is separate from the agent that finds jobs and applies. If you allow it, it reads the Gmail inbox of the
+address in your resume. It looks for two things:
 
 - **Application news**, once a week: received, interview, offer or rejected. This works for any job site,
   including those you applied on yourself, without giving the app a password for them.
@@ -14,7 +15,7 @@ emails, add one as an `.eml` file so the reader can be fixed.
 
 ## Your permission
 
-The agent asks on the Jobs and Applied pages: **May the agent read your email?**
+The agent asks on the Jobs and Applied pages: **May the email agent read your email?**
 
 - **Allow** takes you to Google's page, where you give the permission. The first check starts right after that.
 - **Not now** hides the question. You can still allow it later in **Settings**.
@@ -35,7 +36,7 @@ alerts are tried again after an hour, and application news after 6 hours.
 ## One-time setup
 
 Google needs to know which app is asking, so you register your own copy once. It is free. The steps are also in
-**Settings**, under **Email**. Google's page names may change.
+**Settings**, under **Email agent**. Google's page names may change.
 
 1. [Create a project](https://console.cloud.google.com/projectcreate), with any name.
 2. [Open the Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and choose **Enable**.
@@ -44,7 +45,7 @@ Google needs to know which app is asking, so you register your own copy once. It
 4. [Open Audience](https://console.cloud.google.com/auth/audience), choose **Add users**, and add the same Gmail address.
 5. [Open Clients](https://console.cloud.google.com/auth/clients) and choose **Create client**. Choose **Desktop app** as
    the type, create it, then choose **Download JSON**.
-6. Add that file in **Settings**, under **Email**, and choose **Allow on Google's page**.
+6. Add that file in **Settings**, under **Email agent**, and choose **Allow on Google's page**.
 
 Google then warns that it has not verified the app, because it is your own. Choose **Continue**. If you do not see that,
 choose **Advanced**, then the link to go on.

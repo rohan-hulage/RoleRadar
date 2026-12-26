@@ -12,6 +12,9 @@ It is set up mainly for jobs in India, and remote jobs.
 
 ## What it does
 
+Two agents work side by side. The **job agent** finds, scores and applies to jobs. The **email agent** only reads your email, if
+you allow it: it updates your applications, and gives the jobs in job alerts to the job agent.
+
 - **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
 - **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Job alert emails are
   read every hour too, if you allow it.
@@ -114,7 +117,7 @@ npm --prefix frontend run dev           # http://localhost:5180, with the app ru
 
 | Folder | Contents |
 |---|---|
-| `src/roleradar/` | The agent and web API |
+| `src/roleradar/` | The two agents and the web API |
 | `frontend/` | The web pages |
 | `config/` | Scoring weights, and example preferences and sources |
 | `samples/` | Fictional resumes, jobs and alert emails |
