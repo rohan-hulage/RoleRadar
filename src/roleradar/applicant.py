@@ -11,7 +11,14 @@ from datetime import date
 from pydantic import BaseModel
 
 from roleradar.applications import answer_for
-from roleradar.choices import DECLINE, amount, pick, plain
+from roleradar.choices import (
+    DECLINE,
+    amount,
+    is_one_time,
+    pick,
+    plain,
+    university_names,
+)
 from roleradar.evidence import find_evidence, find_years, skill_years
 from roleradar.experience import years_asked
 from roleradar.models import Preferences, Question, Resume, WorkMode
@@ -23,6 +30,7 @@ _LIVE = r"(?:do you (?:currently )?(?:live|reside)(?: in)?|are you (?:currently 
 _NOW = r"(?:(?:what|who) is )?(?:your )?(?:the name of your )?(?:current|present|most recent|latest)(?: or (?:most recent|last|previous|latest))?"
 _PAY = r"(?:ctc|salary|compensation|package)(?: in)?(?: (?:lakhs?|lacs?|lpa|inr|rs|rupees|yearly|per (?:year|annum)|annual))*"
 _SCHOOLS = r"(?:school|university|college|institut(?:e|ion))"
+_UNIVERSITY = r"(?:name of )?(?:your )?university(?: name)?"
 # Our name for a detail -> the labels that ask for it.
 _FIELDS = {
     "Full name": r"(?:your |full |legal |candidate )*name",
@@ -46,7 +54,8 @@ _FIELDS = {
     "Current title": rf"{_NOW} (?:job |work )?(?:title|role|designation|position)|designation",
     "Highest education": r"(?:what is )?(?:your |the )?highest (?:(?:level of|completed|educational) )*(?:education|degree|qualification)"
     r"(?: you have)?(?: (?:completed|obtained|achieved|attained|received|earned))?",
-    "School": rf"(?:name of )?(?:your )?{_SCHOOLS}(?: (?:or |and )?{_SCHOOLS})*(?: name)?",
+    "University": _UNIVERSITY,
+    "School": rf"(?!{_UNIVERSITY}$)(?:name of )?(?:your )?{_SCHOOLS}(?: (?:or |and )?{_SCHOOLS})*(?: name)?",
     "Degree": r"(?:your )?degree(?: type| name)?",
     "Field of study": r"(?:your )?(?:discipline|major|field of study|speciali[sz]ation)",
     "Education start month": r"education start (?:date )?month",
@@ -71,6 +80,7 @@ _TOPICS = {
 # Asks which of the offered places you want to work in.
 _WHERE = r"(?:what is )?(?:your )?(?:(?:work|job|office) )?location preference|(?:what is )?(?:your )?preferred (?:work |job |office )?(?:location|city|office)"
 _RIGHT_NAME, _VISA_NAME, *_ = _TOPICS
+_SCHOOL_NAMES = ("School", "University")
 AGREE = "Agree to the privacy policy and terms that a form requires"
 DETAIL_NAMES = [*_FIELDS, *_TOPICS, AGREE]
 YES_OR_NO = [_RIGHT_NAME, _VISA_NAME, AGREE]
@@ -128,6 +138,8 @@ class Answers:
 
     def get(self, question: Question) -> str | None:
         """None if you have to answer it. With choices, the answer is one of them, word for word."""
+        if is_one_time(question.text):
+            return None
         if own := answer_for(question.text, self._known.saved):
             return _offered(question, own)
         text = _EXAMPLE.sub(" ", question.text)
@@ -143,7 +155,7 @@ class Answers:
     def missing_detail(self, question: Question) -> str | None:
         """Our name for the detail that a question asks for and you have not given. All its wordings then need one answer."""
         words = _in_words(_EXAMPLE.sub(" ", question.text))
-        name = next((name for name, labels in _FIELDS.items() if re.fullmatch(labels, words)), None) or _topic_of(words)
+        name = _field_of(words) or _topic_of(words)
         if name in (_RIGHT_NAME, _VISA_NAME) and ("without" in words or not self._about_home(words)):
             return None
         if question.kind == "tick":
@@ -153,9 +165,12 @@ class Answers:
     # ----- Rules. Each gets the question as written, in plain words, and in full. -----
 
     def _detail(self, text: str, words: str, question: Question) -> str | None:
-        name = next((name for name, labels in _FIELDS.items() if re.fullmatch(labels, words)), None)
+        name = _field_of(words)
         if name is None:
             return None
+        if name in _SCHOOL_NAMES:
+            schools = self._schools(name)
+            return next((school for school in schools if pick(question.options, school)), None) if question.options else next(iter(schools), None)
         value = self._own(name) or self._details.get(name)
         if name == "Degree" and question.options and not pick(question.options, value or ""):
             return self._own(name) or self._details.get("Highest education")  # "Bachelor's degree" for "BE".
@@ -167,6 +182,28 @@ class Answers:
         if value and name == "Notice period" and "in days" in words and (days := amount(value)) and days[1] == "days":
             return f"{days[0]:g}"
         return value
+
+    def others(self, question: Question) -> list[str]:
+        """What to look for next if a list does not have your college: your university, also under its older names."""
+        name = _field_of(_in_words(question.text))
+        return self._schools(name)[1:] if name in _SCHOOL_NAMES else []
+
+    def _schools(self, asked: str) -> list[str]:
+        college, university = (self._own(name) or self._details.get(name) for name in ("School", "University"))
+        names = {"School": [college] if college else [], "University": university_names(university) if university else []}
+        found = [*names.pop(asked), *next(iter(names.values()))]
+        return list(dict.fromkeys(found))
+
+    def to_keep(self, typed: dict[str, str]) -> dict[str, str]:
+        """What you typed on a form, for the next one. A university chosen for want of your college does not replace it."""
+        kept, college = {}, self._own("School") or self._details.get("School")
+        for asked, value in typed.items():
+            if college and _field_of(_in_words(asked)) in _SCHOOL_NAMES:
+                if "university" in value.lower() and plain(value) != plain(college):
+                    kept["University"] = value
+            elif not is_one_time(asked):
+                kept[asked] = value
+        return kept
 
     def _own(self, name: str) -> str | None:
         """What you saved for a detail, under our name for it or under a form's wording."""
@@ -320,6 +357,10 @@ def without_contact_details(resume: Resume) -> list[str]:
 
 def _in_words(text: str) -> str:
     return re.sub(r" ?\b(?:required|optional|if (?:any|available|applicable))\b", "", plain(text)).strip()
+
+
+def _field_of(words: str) -> str | None:
+    return next((name for name, labels in _FIELDS.items() if re.fullmatch(labels, words)), None)
 
 
 def _topic_of(words: str) -> str | None:

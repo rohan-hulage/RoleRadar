@@ -7,6 +7,7 @@ answers a bot check. A form that has one is left for you to send.
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -18,10 +19,11 @@ from playwright.sync_api import Frame, Page, sync_playwright
 from playwright.sync_api import TimeoutError as BrowserTimeout
 from pydantic import BaseModel
 
-from roleradar.choices import plain
+from roleradar.choices import is_one_time, plain
 from roleradar.models import Question
 
-WAIT_FOR_YOU_SECONDS = 20 * 60
+SEARCH_LIST_SECONDS = 3
+LEFT_ALONE_SECONDS = 3 * 60 * 60  # A window you do not touch is closed after this. What you typed is kept.
 WAIT_AFTER_SUBMIT_SECONDS = 30
 LOOK_FOR_FORM_SECONDS = 10
 LOOK_FOR_BOT_CHECK_SECONDS = 5
@@ -93,6 +95,7 @@ _READ_FORM = r"""
     const yesNo = el.type === "checkbox" && group.length === 1 && buttons.length === 2 && !shown(el);
     if (choice && !yesNo && !group.some((o) => shown(o) || (o.labels?.[0] && shown(o.labels[0])))) continue;
 
+    const pressed = yesNo && buttons.find((b) => b.getAttribute("aria-pressed") === "true" || /(?:^|[\s_-])(?:active|selected)/i.test(b.className));
     const id = String(fields.length);
     if (yesNo) buttons.forEach((b) => b.setAttribute("data-agent", `${id}-${clean(b.innerText).toLowerCase()}`));
     else group.forEach((o, i) => o.setAttribute("data-agent", group.length > 1 ? `${id}-${i}` : id));
@@ -104,8 +107,8 @@ _READ_FORM = r"""
         : el.getAttribute("role") === "combobox" ? "combobox" : el.type === "file" ? "file" : el.type === "password" ? "password" : "text",
       required: el.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(label) || (box !== document.body && (/[*✱]/.test(near.split("\n").slice(0, 3).join(" ")) || starred(box))),
       options: el.tagName === "SELECT" || group.length > 1 ? names : [],
-      answered: choice ? group.some((o) => o.checked) : Boolean(chosen(el)),
-      value: choice ? names.filter((_, i) => group[i].checked).join(", ") : el.tagName === "SELECT" ? clean(el.selectedOptions[0]?.text)
+      answered: choice ? group.some((o) => o.checked) || Boolean(pressed) : Boolean(chosen(el)),
+      value: yesNo ? clean(pressed?.innerText) || (el.checked ? "Yes" : "") : choice ? names.filter((_, i) => group[i].checked).join(", ") : el.tagName === "SELECT" ? clean(el.selectedOptions[0]?.text)
         : el.type === "file" || el.type === "password" ? "" : chosen(el),
       long: el.tagName === "TEXTAREA",
     });
@@ -137,6 +140,7 @@ class Outcome(BaseModel):
     note: str
     questions: list[str] = []
     options: dict[str, list[str]] = {}  # The choices of those questions that have some.
+    long: list[str] = []  # Those that ask for a text about this job.
     filled: dict[str, str] = {}
     learned: dict[str, str] = {}  # What you filled in yourself, for the next form that asks the same.
 
@@ -145,6 +149,8 @@ class Answerer(Protocol):
     def prepare(self, questions: list[Question]) -> None: ...
 
     def get(self, question: Question) -> str | None: ...
+
+    def others(self, question: Question) -> list[str]: ...
 
 
 class _Field(BaseModel):
@@ -157,11 +163,12 @@ class _Field(BaseModel):
     answered: bool
     value: str
     long: bool
+    copy_no: int = 0  # Counts the questions before it with the same words and name.
 
     @property
     def key(self) -> str:
-        """Two questions of one form can have the same words."""
-        return f"{self.label}|{self.name}"
+        """Two questions of one form can have the same words, and even the same name."""
+        return f"{self.label}|{self.name}{f' {self.copy_no}' if self.copy_no else ''}"
 
     @property
     def question(self) -> Question:
@@ -217,7 +224,7 @@ def apply_alone(
         if has_bot_check:
             return _for_you(_BOT_CHECK_NOTE, left, has_bot_check=True)
         if left:
-            return _for_you(_needs_answers(left), left)
+            return _for_you(_NEEDS_ANSWERS, left)
 
         already_said = _confirmations(page)
         if not form.attach(resume):
@@ -225,7 +232,7 @@ def apply_alone(
         filled = form.fill_in(answers)
         report("fill in form", f"Filled in: {', '.join(filled)}.")
         if left := [field for field in form.read() if field.required and not form.is_done(field)]:
-            return _for_you(_needs_answers(left), left)
+            return _for_you(_NEEDS_ANSWERS, left)
         if _has_bot_check(page):  # Some only load once you start typing.
             return Outcome(note=_BOT_CHECK_NOTE, has_bot_check=True)
 
@@ -242,10 +249,17 @@ def open_for_you(
     resume: Path,
     report: Callable[[str, str], None],
     stop: threading.Event,
+    typed: dict[str, str] | None = None,
+    keep: Callable[[dict[str, str], Outcome], None] = lambda typed, left: None,
     hidden: bool = False,
-    wait_seconds: float = WAIT_FOR_YOU_SECONDS,
+    wait_seconds: float = LEFT_ALONE_SECONDS,
 ) -> Outcome:
-    """Fill in what is known in a window you can see, then wait for you to finish the form and press Submit."""
+    """Fill in what is known in a window you can see, then wait for you to finish the form and press Submit.
+
+    `typed` is what you typed in this form before, by the key of the question. `keep` is given it again after each change,
+    with what is left to answer. So nothing is lost if the window closes.
+    """
+    typed = dict(typed or {})
     with _open(address, hidden) as page:
         form = _open_form(page)
         already_said = _confirmations(page)
@@ -255,27 +269,45 @@ def open_for_you(
             report("attach resume", f"The form shows {resume.name}.")
         else:
             report("attach resume", _NOT_ATTACHED)
-        form.fill_in(answers)  # What is known at once, so that you see progress.
+        form.fill_in(answers, typed=typed)  # What is known at once, so that you see progress.
         answers.prepare([field.question for field in form.read() if _is_asked(field) and not form.is_done(field)])
-        filled = form.fill_in(answers, replace=False)
+        filled = form.fill_in(answers, replace=False, typed=typed)
         report("fill in form", f"Filled in: {', '.join(filled) or 'nothing'}.")
         left = [field for field in form.read() if field.required and not form.is_done(field)]
         todo = f"answer what is left ({len(left)}), check the answers, then" if left else "check the answers, then"
-        report("wait for you", f"In the Chrome window, {todo} press Submit.")
+        report("wait for you", f"In the Chrome window, {todo} press Submit. What you type is saved, so you can also go on later.")
 
-        before, yours = {field.key: field.value for field in form.look()}, {}
+        fields = form.seen()
+        seen = {field.key: field.value for field in fields}
+        keep(typed, _for_you("", left))
 
-        def watch() -> None:
-            for field in form.look():
-                changed = field.value and field.value != before.get(field.key, "")
-                if changed and _is_asked(field) and field.kind not in ("checkbox", "yesno") and not field.long:
-                    yours[field.label] = field.value
+        def watch() -> bool:
+            """Whether you changed anything."""
+            nonlocal fields, left
+            now = form.seen()
+            changed = [field for field in now if field.value != seen.get(field.key, "")]
+            if not now or not changed:
+                return False
+            fields = now
+            left = [field for field in now if field.required and not form.is_done(field)]
+            for field in changed:
+                seen[field.key] = field.value
+                if field.answered and _is_kept(field):
+                    _remember(field, now, typed)
+            keep(typed, _for_you("", left))
+            return True
 
-        sent = _wait_for_confirmation(page, already_said, stop, wait_seconds, watch)
+        try:
+            sent = _wait_for_confirmation(page, already_said, stop, wait_seconds, watch)
+        except BrowserError:
+            if not page.is_closed() and page.context.browser.is_connected():
+                raise
+            sent = False  # You closed the window.
         if sent:
+            learned = {f.label: typed[f.key] for f in fields if f.label and f.answered and f.key in typed and f.kind != "yesno" and not f.long}
             note = "The agent filled in the form and you sent it."
-            return Outcome(submitted=True, note=note, filled=filled, learned=yours)
-        return _for_you("You opened the form, but it was not sent.", left).model_copy(update={"filled": filled})
+            return Outcome(submitted=True, note=note, filled=filled, learned=learned)
+        return _for_you(NOT_SENT, left).model_copy(update={"filled": filled})
 
 
 @contextmanager
@@ -324,6 +356,13 @@ class _Form:
                 field.options = self._choices[field.key]
         return fields
 
+    def seen(self) -> list[_Field]:
+        """The questions as they are now. No list is opened, because you may be working on the form."""
+        fields = self.look()
+        for field in fields:
+            field.options = field.options or self._choices.get(field.key, [])
+        return fields
+
     def attach(self, resume: Path) -> bool:
         """True once the page shows the file. A page that is still starting can drop it, so it is tried again."""
         page, before = self.frame.page, _times_shown(self.frame, resume)
@@ -348,18 +387,24 @@ class _Form:
     def _took(self, resume: Path, before: int, upload: str) -> bool:
         return _times_shown(self.frame, resume) > before or _holds_file(self.frame, upload)
 
-    def fill_in(self, answers: Answerer, replace: bool = True) -> dict[str, str]:
+    def fill_in(self, answers: Answerer, replace: bool = True, typed: dict[str, str] | None = None) -> dict[str, str]:
         """Answers what it can. Twice, because an answer can bring up more questions, or be dropped by the page.
 
         With `replace`, your own details also replace what the site read from the resume by itself.
+        What you `typed` in this form before comes first.
         """
         for _ in range(2):
-            for field in self.read():
+            fields = self.read()
+            for field in fields:
                 keep = self.is_done(field) and (field.key in self.done or not replace)
-                if keep or not _is_asked(field) or not (value := answers.get(field.question)):
+                if keep:
                     continue
-                if _fill(self.frame, field, value):
-                    self.done[field.key] = self.filled[field.label] = value
+                known = answers.get(field.question) if _is_asked(field) else None
+                others = answers.others(field.question) if known else []
+                for each in filter(None, [_typed_before(field, fields, typed or {}), known, *others]):
+                    if _fill(self.frame, field, each):
+                        self.done[field.key] = self.filled[_name(field)] = each
+                        break
         return self.filled
 
     def is_done(self, field: _Field) -> bool:
@@ -371,6 +416,8 @@ class _Form:
 
 
 _BOT_CHECK_NOTE = "The form has a bot check, so only you can send it."
+_NEEDS_ANSWERS = "The form asks something the agent cannot answer for you."
+NOT_SENT = "You started this form, but have not sent it. What you typed is saved."
 _NOT_ATTACHED = "The site did not take the resume file, so attach it yourself."
 
 
@@ -405,6 +452,26 @@ def _is_asked(field: _Field) -> bool:
     return field.kind not in ("file", "password") and bool(field.label)
 
 
+def _is_kept(field: _Field) -> bool:
+    """A box to tick is not, because it often means that you agree. You tick it again yourself."""
+    return field.kind not in ("file", "password", "checkbox") and not is_one_time(field.label)
+
+
+def _typed_before(field: _Field, fields: list[_Field], typed: dict[str, str]) -> str | None:
+    """Found by its words if the page has given the question another name since."""
+    if field.key in typed or sum(other.label == field.label for other in fields) != 1:
+        return typed.get(field.key)
+    same = [value for key, value in typed.items() if key.rpartition("|")[0] == field.label]
+    return same[0] if len(same) == 1 else None
+
+
+def _remember(field: _Field, fields: list[_Field], typed: dict[str, str]) -> None:
+    if sum(other.label == field.label for other in fields) == 1:
+        for key in [key for key in typed if key.rpartition("|")[0] == field.label]:
+            del typed[key]
+    typed[field.key] = field.value
+
+
 def _name(field: _Field) -> str:
     return field.label or "A question without a name"
 
@@ -417,12 +484,8 @@ def _can_answer(field: _Field, answers: Answerer) -> bool:
 
 def _for_you(note: str, left: list[_Field], has_bot_check: bool = False) -> Outcome:
     options = {field.label: field.question.options for field in left if field.question.options}
-    questions = list(dict.fromkeys(map(_name, left)))
-    return Outcome(note=note, questions=questions, options=options, has_bot_check=has_bot_check)
-
-
-def _needs_answers(left: list[_Field]) -> str:
-    return f"The form asks {len(left)} question{'s' if len(left) > 1 else ''} the agent cannot answer for you."
+    questions, long = list(dict.fromkeys(map(_name, left))), [field.label for field in left if field.long]
+    return Outcome(note=note, questions=questions, options=options, long=long, has_bot_check=has_bot_check)
 
 
 def _bot_check_appears(page: Page) -> bool:
@@ -453,6 +516,14 @@ _JOB_PART = re.compile(r"(?:company|employer|job title|title|role|position)\b", 
 _ONLY_A_DATE = re.compile(r"(?:start|end) (?:date )?(?:month|year|date)", re.IGNORECASE)
 
 
+def _number_copies(fields: list[_Field]) -> list[_Field]:
+    seen = Counter()
+    for field in fields:
+        field.copy_no = seen[field.label, field.name]
+        seen[field.label, field.name] += 1
+    return fields
+
+
 def _say_of_what(fields: list[_Field]) -> list[_Field]:
     """ "Start date year" alone does not say of what. The questions just before it do."""
     part = ""
@@ -466,7 +537,7 @@ def _say_of_what(fields: list[_Field]) -> list[_Field]:
 
 def _read(frame: Frame) -> list[_Field]:
     try:
-        return _say_of_what([_Field(**field) for field in frame.evaluate(_READ_FORM)])
+        return _number_copies(_say_of_what([_Field(**field) for field in frame.evaluate(_READ_FORM)]))
     except BrowserError:  # The frame was replaced while the page was loading.
         return []
 
@@ -501,18 +572,30 @@ def _fill(frame: Frame, field: _Field, value: str) -> bool:
             if value.lower() in ("yes", "no"):
                 _control(frame, f"{field.id}-{value.lower()}").click(timeout=3000)
             return value.lower() in ("yes", "no")
-        position = next((i for i, name in enumerate(field.options) if name.lower() == value.lower()), None)
-        if position is None:
-            return False
-        if field.kind == "select":
-            control.select_option(index=position, timeout=3000)
-        else:
-            _control(frame, f"{field.id}-{position}").check(timeout=3000, force=True)
-        return True
+        positions = _positions(field.options, value)
+        for position in positions:
+            if field.kind == "select":
+                control.select_option(index=position, timeout=3000)
+            else:
+                _control(frame, f"{field.id}-{position}").check(timeout=3000, force=True)
+        return bool(positions)
     except BrowserError:
         if frame.page.is_closed():
             raise
         return False
+
+
+def _positions(options: list[str], value: str) -> list[int]:
+    """Where the answer is. Several boxes that you ticked are kept as one answer, in the order of the form."""
+    for i, name in enumerate(options):
+        if name.lower() == value.lower():
+            return [i]
+    found, rest = [], value
+    for i, name in enumerate(options):
+        if name and f"{rest}, ".startswith(f"{name}, "):
+            found.append(i)
+            rest = rest[len(name) + 2 :]
+    return [] if rest else found
 
 
 def _open_list(frame: Frame, field: _Field) -> list[str]:
@@ -539,7 +622,7 @@ def _choose_from_list(frame: Frame, control, value: str, known: list[str]) -> bo
     if value not in known:
         control.fill(value, timeout=3000)
     options = frame.locator(_SHOWN_OPTIONS)
-    for _ in range(12):  # Some lists are looked up online.
+    for _ in range(int(SEARCH_LIST_SECONDS * 4)):  # Some lists are looked up online.
         frame.page.wait_for_timeout(250)
         names = [" ".join(name.split()).lower() for name in options.all_inner_texts()]
         for i, name in enumerate(names):
@@ -573,9 +656,9 @@ def _confirmations(page: Page) -> int:
 
 
 def _wait_for_confirmation(
-    page: Page, already_said: int, stop: threading.Event, seconds: float, watch: Callable[[], None] = lambda: None
+    page: Page, already_said: int, stop: threading.Event, seconds: float, watch: Callable[[], bool] = lambda: False
 ) -> bool:
-    """`watch` is called while you work on the form."""
+    """`watch` looks at the form while you work on it. The time starts again each time you change something."""
     ends = time.monotonic() + seconds
     while time.monotonic() < ends and not stop.is_set():
         if page.is_closed():
@@ -583,6 +666,7 @@ def _wait_for_confirmation(
         # Words that were already on the page before confirm nothing.
         if _CONFIRMED_PAGE.search(urlsplit(page.url).path) or _confirmations(page) > already_said:
             return True
-        watch()
+        if watch():
+            ends = time.monotonic() + seconds
         page.wait_for_timeout(500)
     return False

@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api, type AnswersView, isActive, type Job, type JobsView, type Run } from "../api";
+import { api, isActive, type Job, type JobsView, type Run } from "../api";
 import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
-import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, Section, showDate, showTime, SourceLink } from "../ui";
+import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
 
 export function Jobs() {
   const { data, error, reload } = useApi<JobsView>("/jobs", undefined, 60);
@@ -66,7 +66,6 @@ export function Jobs() {
           </Link>
         </Notice>
       ))}
-      {data && <Questions onAnswered={reload} />}
       {data && <List view={data} onChange={reload} />}
     </Page>
   );
@@ -74,6 +73,12 @@ export function Jobs() {
 
 const PAGE_SIZE = 25;
 type Show = "all" | "yours" | "agent" | "near" | "remote";
+
+/** Forms that wait for you come first: open or started ones, those that stopped the agent, and those it can fill in. */
+function place(job: Job) {
+  if (job.form) return job.form.open ? 0 : job.form.started ? 1 : 2;
+  return job.agent === "yours" && job.can_fill ? 3 : 4;
+}
 
 function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
   const { jobs } = view;
@@ -95,7 +100,8 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
       fits[show](job) &&
       `${job.title} ${job.company} ${job.place ?? ""} ${job.matched.join(" ")}`.toLowerCase().includes(wanted),
   );
-  if (bestFirst) shown.sort((a, b) => Number(a.partial) - Number(b.partial) || b.score - a.score);
+  const better = (a: Job, b: Job) => Number(a.partial) - Number(b.partial) || b.score - a.score;
+  shown.sort((a, b) => place(a) - place(b) || (bestFirst ? better(a, b) : 0)); // They come newest first.
   const yours = jobs.filter(fits.yours).length;
   return (
     <section aria-label="Jobs" className="rounded-lg border border-line bg-surface">
@@ -138,6 +144,7 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
         </select>
         <span aria-live="polite" className="text-muted">
           {plural(shown.length, "job")}
+          {shown.some((job) => place(job) < 4) && ". Forms for you to finish come first."}
         </span>
       </div>
       {!shown.length && (
@@ -189,6 +196,7 @@ function Card({ job, view, onChange }: { job: Job; view: JobsView; onChange: () 
             ? "The agent is applying now."
             : job.why_yours ?? "The agent will try this one."}
         </p>
+        <FormQuestions job={job} onSaved={onChange} />
       </div>
       <JobActions job={job} onChange={onChange} />
     </li>
@@ -269,7 +277,6 @@ function Pay({ job }: { job: Job }) {
 
 /** Open the form or the posting, and say when you are done with a job. */
 export function JobActions({ job, onChange }: { job: Job; onChange: () => void }) {
-  const form = useStartRun();
   const action = useAction();
   const mark = (what: "applied" | "hide") =>
     action.run(async () => {
@@ -279,15 +286,7 @@ export function JobActions({ job, onChange }: { job: Job; onChange: () => void }
   const posting = job.url && /^https?:\/\//i.test(job.url) ? job.url : undefined;
   return (
     <div className="flex flex-col gap-2 sm:items-end">
-      {job.agent === "yours" && job.can_fill && (
-        <Button
-          disabled={form.busy}
-          title="Opens the form in Chrome with your resume attached and your details filled in. You press Submit."
-          onClick={() => form.start(`/jobs/${job.job_id}/form`)}
-        >
-          Open filled-in form
-        </Button>
-      )}
+      <FormButton job={job} />
       {job.agent === "yours" && !job.can_fill && posting && (
         <a href={posting} target="_blank" rel="noopener" className={buttonStyle()}>
           Open to apply
@@ -301,7 +300,7 @@ export function JobActions({ job, onChange }: { job: Job; onChange: () => void }
           Not for me
         </TextButton>
       </div>
-      <ErrorNote>{form.error ?? action.error}</ErrorNote>
+      <ErrorNote>{action.error}</ErrorNote>
     </div>
   );
 }
@@ -320,44 +319,58 @@ function TextButton(props: { label: string; disabled: boolean; onClick: () => vo
   );
 }
 
-const FEW_QUESTIONS = 5;
-
-/** What the agent could not answer on some forms. An answer is used on every form that asks the same. */
-function Questions({ onAnswered }: { onAnswered: () => void }) {
-  const { data, reload } = useApi<AnswersView>("/answers", undefined, 60);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [all, setAll] = useState(false);
-  const { busy, error, run } = useAction();
-  if (!data?.asked.length) return null;
+function FormButton({ job }: { job: Job }) {
+  const form = useStartRun();
+  if (job.agent !== "yours" || !job.can_fill || job.form?.open) return null;
   return (
-    <Section
-      title={`${plural(data.asked.length, "question")} the agent cannot answer from your details`}
-      note="Answer once. The agent then fills it in on every form that asks the same, and applies by itself where a form has no bot check."
-    >
+    <div className="space-y-2">
+      <Button
+        disabled={form.busy}
+        aria-label={`${job.form?.started ? "Continue" : "Open"} the form for ${job.title}`}
+        title="Opens the form in Chrome with your resume attached and your answers filled in. You press Submit."
+        onClick={() => form.start(`/jobs/${job.job_id}/form`)}
+      >
+        {job.form?.started ? "Continue form" : "Open filled-in form"}
+      </Button>
+      <ErrorNote>{form.error}</ErrorNote>
+    </div>
+  );
+}
+
+/** What the form of one job still needs, to answer here instead of in Chrome. */
+export function FormQuestions({ job, onSaved }: { job: Job; onSaved: () => void }) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const { busy, error, run } = useAction();
+  const questions = job.form?.questions ?? [];
+  if (!questions.length) return null;
+  const left = `${plural(questions.length, "question")} left`;
+  if (job.form?.open) return <p className="text-sm">{left}. Answer in the Chrome window.</p>;
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-accent underline underline-offset-2">{left}. Answer here</summary>
       <form
-        className="space-y-4"
+        className="mt-3 max-w-prose space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
           run(async () => {
-            await api("PUT", "/answers", answers);
+            await api("PUT", `/jobs/${job.job_id}/answers`, answers);
             setAnswers({});
-            reload();
-            onAnswered();
+            onSaved();
           });
         }}
       >
-        {data.asked.slice(0, all ? undefined : FEW_QUESTIONS).map(({ question, options, jobs }) => {
+        <p className="text-muted">
+          You can answer some now and the rest later. Short answers are also used on other forms that ask the same.
+        </p>
+        {questions.map(({ text, options, kind }) => {
           const box = {
-            value: answers[question] ?? "",
-            onChange: (e: { target: { value: string } }) => setAnswers({ ...answers, [question]: e.target.value }),
+            value: answers[text] ?? "",
+            onChange: (e: { target: { value: string } }) => setAnswers({ ...answers, [text]: e.target.value }),
             className: "field",
           };
           return (
-            <label key={question} className="block text-sm">
-              <span className="mb-1.5 block wrap-anywhere">
-                <span className="font-medium">{question}</span>
-                {jobs > 1 && <span className="text-muted"> (asked by {jobs} jobs)</span>}
-              </span>
+            <label key={text} className="block">
+              <span className="mb-1.5 block font-medium wrap-anywhere">{text}</span>
               {options.length ? (
                 <select {...box}>
                   <option value="">Choose…</option>
@@ -365,6 +378,8 @@ function Questions({ onAnswered }: { onAnswered: () => void }) {
                     <option key={option}>{option}</option>
                   ))}
                 </select>
+              ) : kind === "long" ? (
+                <textarea rows={4} {...box} />
               ) : (
                 <input {...box} />
               )}
@@ -372,15 +387,10 @@ function Questions({ onAnswered }: { onAnswered: () => void }) {
           );
         })}
         <ErrorNote>{error}</ErrorNote>
-        <div className="flex flex-wrap gap-2">
-          <Button kind="main" type="submit" disabled={busy || !Object.values(answers).some((text) => text.trim())}>
-            Save answers
-          </Button>
-          {!all && data.asked.length > FEW_QUESTIONS && (
-            <Button onClick={() => setAll(true)}>Show {data.asked.length - FEW_QUESTIONS} more</Button>
-          )}
-        </div>
+        <Button kind="main" type="submit" disabled={busy || !Object.values(answers).some((text) => text.trim())}>
+          Save answers
+        </Button>
       </form>
-    </Section>
+    </details>
   );
 }

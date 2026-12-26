@@ -11,6 +11,7 @@ from roleradar.storage import Store
 from roleradar.workflow import KNOWN_ERRORS, Report
 
 NO_NEW_ALERTS = "No new job alert emails."
+FORMS_AT_ONCE = 3  # Windows that wait for you.
 
 # The work reports each step, then returns a summary and the job it was about, if any.
 Work = Callable[[Report], tuple[str, str | None]]
@@ -49,6 +50,10 @@ class RunLog(Store):
         )
         return [Run(**dict(zip(self._COLUMNS, row, strict=True))) for row in rows]
 
+    def active(self) -> list[Run]:
+        rows = self._run("SELECT * FROM runs WHERE status IN ('queued', 'running')")
+        return [Run(**dict(zip(self._COLUMNS, row, strict=True))) for row in rows]
+
     def get(self, run_id: str) -> Run | None:
         rows = self._run("SELECT * FROM runs WHERE run_id = ?", (run_id,))
         if not rows:
@@ -77,14 +82,14 @@ class RunLog(Store):
 class Runner:
     def __init__(self, log: RunLog) -> None:
         self._log = log
-        # In each lane runs take turns. A form opened for you has its own, because it can wait a long time.
-        self._lanes = {name: ThreadPoolExecutor(max_workers=1) for name in ("main", "apply", "form")}
+        # In each lane runs take turns. Forms opened for you have their own, because they can wait a long time.
+        self._lanes = {name: ThreadPoolExecutor(size) for name, size in {"main": 1, "apply": 1, "form": FORMS_AT_ONCE}.items()}
         log.close_interrupted()
 
     def start(self, kind: str, title: str, work: Work, job_id: str | None = None) -> Run:
         """Queue the work. Asking twice for the same work returns the run already in progress."""
-        for run in self._log.recent():
-            if run.status in ("queued", "running") and (run.kind, run.title, run.job_id) == (kind, title, job_id):
+        for run in self._log.active():
+            if (run.kind, run.title, run.job_id) == (kind, title, job_id):
                 return run
         run = self._new(kind, title, job_id, "queued")
         self._lanes.get(kind, self._lanes["main"]).submit(self._do, run, work)

@@ -2,6 +2,7 @@
 
 import time
 from datetime import UTC, date, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,7 +12,8 @@ from fastapi.testclient import TestClient
 from roleradar import workflow
 from roleradar.activity import RunLog, Runner
 from roleradar.api import create_app
-from roleradar.apply import ApplyError, ChromeMissing, Outcome, PageDidNotOpen
+from roleradar.applications import Applications
+from roleradar.apply import NOT_SENT, ApplyError, ChromeMissing, Outcome, PageDidNotOpen
 from roleradar.llm import LLMError, MockLLM
 from roleradar.mail.gmail import SCOPE
 from roleradar.models import Question, RawJob, Run
@@ -36,7 +38,7 @@ def client(tmp_path, monkeypatch):
     config.mkdir()
     (config / "scoring.toml").write_text((ROOT / "config/scoring.toml").read_text())
     # No test may open Chrome or reach a real form by accident.
-    def no_chrome(*_):
+    def no_chrome(*_, **__):
         raise ChromeMissing("No Chrome in this test.")
 
     monkeypatch.setattr(workflow, "apply_alone", no_chrome)
@@ -206,11 +208,15 @@ def agent(monkeypatch):
     """Stand in for Chrome. `outcomes` maps a form's address to what happens there."""
 
     def run(kind):
-        def fill(address, answers, file, report, last):
+        def fill(address, answers, file, report, last, typed=None, keep=None):
             agent.calls.append((kind, address, answers.get(Question(text="Email")), file.read_bytes() == BACKEND))
             answers.prepare(agent.questions)
             agent.answers = [answers.get(question) for question in agent.questions]
             outcome = agent.outcomes.get(address, Outcome(submitted=True, pressed_submit=True, note="Confirmed."))
+            if keep:
+                agent.typed = typed
+                keep(typed | agent.you_type, outcome)
+                agent.window_open.wait(5)
             if kind == "alone" and getattr(outcome, "pressed_submit", False):
                 last()
             if isinstance(outcome, Exception):
@@ -219,7 +225,8 @@ def agent(monkeypatch):
 
         return fill
 
-    agent = SimpleNamespace(calls=[], outcomes={}, questions=[], answers=[])
+    agent = SimpleNamespace(calls=[], outcomes={}, questions=[], answers=[], typed=None, you_type={}, window_open=Event())
+    agent.window_open.set()  # Until a test clears it, you close the window at once.
     monkeypatch.setattr(workflow, "apply_alone", run("alone"))
     monkeypatch.setattr(workflow, "open_for_you", run("for you"))
     return agent
@@ -256,7 +263,7 @@ def test_a_bot_check_leaves_the_job_to_you_with_the_form_filled_in(ready, agent)
     quill = jobs(ready)["Quill"]
     assert (quill["agent"], "bot check" in quill["why_yours"]) == ("yours", True)
     assert ready.app.state.services.start_applying() is None  # Not opened again.
-    assert ready.get("/api/answers").json()["asked"] == []
+    assert quill["form"] is None  # It asks nothing that the agent cannot answer.
 
     agent.outcomes[FORM] = Outcome(submitted=True, note="You sent it.")
     finish(ready, ready.post(f"/api/jobs/{quill['job_id']}/form"))
@@ -269,14 +276,104 @@ def test_answering_the_last_question_lets_the_agent_apply(ready, agent):
     agent.outcomes[FORM] = Outcome(note="The form asks 1 question.", questions=["Notice period?"])
     search(ready)
     apply_run(ready)
-    assert ready.get("/api/answers").json()["asked"] == [{"question": "Notice period", "options": [], "jobs": 1}]
+    quill = jobs(ready)["Quill"]
+    assert (quill["form"]["started"], [q["text"] for q in quill["form"]["questions"]]) == (False, ["Notice period"])
     agent.outcomes.clear()
-    assert ready.put("/api/answers", json={"Notice period?": "30 days"}).json()["asked"] == []
+    assert ready.put(f"/api/jobs/{quill['job_id']}/answers", json={"Notice period": "30 days"}).status_code == 204
+    assert ready.get("/api/answers").json()["saved"] == {"Notice period": "30 days"}
     for _ in range(200):
         if ready.get("/api/applications").json():
             break
         time.sleep(0.02)
     assert [a["applied_by"] for a in ready.get("/api/applications").json()] == ["agent"]
+
+
+def start_form(ready, agent, **typed):
+    """The agent leaves the form to you. You open it, type something and close the window."""
+    agent.outcomes[FORM] = Outcome(note="Not sent.", questions=["Notice period?", "Why Quill?"], long=["Why Quill?"])
+    agent.you_type = typed
+    search(ready)
+    apply_run(ready)
+    quill = jobs(ready)["Quill"]
+    finish(ready, ready.post(f"/api/jobs/{quill['job_id']}/form"))
+    return quill["job_id"]
+
+
+def test_a_form_you_started_waits_for_you_with_what_you_typed(ready, agent):
+    job_id = start_form(ready, agent, **{"Team|t": "Maps"})
+    form = jobs(ready)["Quill"]["form"]
+    assert (form["open"], form["started"]) == (False, True)
+    assert [(q["text"], q["kind"]) for q in form["questions"]] == [("Notice period", "text"), ("Why Quill?", "long")]
+
+    answers = {"Notice period": "30 days", "Why Quill?": "I like birds.", "Other": " "}
+    assert ready.put(f"/api/jobs/{job_id}/answers", json=answers).status_code == 204
+    assert jobs(ready)["Quill"]["form"] == {"open": False, "started": True, "questions": []}
+    assert ready.get("/api/answers").json()["saved"] == {"Notice period": "30 days"}  # The text is for this job only.
+    assert ready.app.state.services.start_applying() is None  # You opened it, so only you send it.
+
+    agent.outcomes[FORM] = Outcome(submitted=True, note="You sent it.")
+    finish(ready, ready.post(f"/api/jobs/{job_id}/form"))
+    assert agent.typed == {"Team|t": "Maps", "Why Quill?|": "I like birds."}
+    services = ready.app.state.services
+    assert "Quill" not in jobs(ready) and services.applications._run("SELECT * FROM drafts") == []
+
+
+def test_a_form_that_is_open_is_shown_as_open_and_survives_a_restart(ready, agent, tmp_path):
+    agent.window_open.clear()
+    agent.outcomes[FORM] = Outcome(has_bot_check=True, note="The form has a bot check.", questions=["Notice period?"])
+    agent.you_type = {"Team|t": "Maps"}
+    search(ready)
+    apply_run(ready)
+    quill, services = jobs(ready)["Quill"], ready.app.state.services
+    run = ready.post(f"/api/jobs/{quill['job_id']}/form")
+    for _ in range(200):
+        if (form := jobs(ready)["Quill"]["form"]) and form["open"]:
+            break
+        time.sleep(0.02)
+    shown = jobs(ready)["Quill"]
+    assert (shown["agent"], shown["form"]["started"], "open in Chrome" in shown["why_yours"]) == ("yours", True, True)
+    assert ready.put(f"/api/jobs/{quill['job_id']}/answers", json={"Notice period": "1"}).status_code == 409
+    assert ready.post(f"/api/jobs/{quill['job_id']}/form").json()["run_id"] == run.json()["run_id"]  # The same window.
+    refused = ready.delete("/api/resumes/maya.docx")
+    assert refused.status_code == 409 and "Close it" in refused.json()["detail"]
+
+    # As if the computer was turned off now.
+    after = Applications(connect(tmp_path / "applications.db"))
+    after.close_attempts()
+    [attempt] = after.attempts()
+    assert (attempt.state, attempt.reason, attempt.has_bot_check) == ("yours", NOT_SENT, True)
+    assert after.draft(attempt.job_id, attempt.url) == {"Team|t": "Maps"}
+    after.save_attempt(attempt.model_copy(update={"state": "trying"}))
+
+    # Nothing of a job that is not for you is kept, although the window is still open.
+    ready.post(f"/api/jobs/{quill['job_id']}/hide")
+    agent.window_open.set()
+    finish(ready, run)
+    assert services.applications.attempts() == [] and services.applications._run("SELECT * FROM drafts") == []
+
+
+def test_a_form_is_not_shown_as_open_after_an_unexpected_problem(ready, agent):
+    job_id = start_form(ready, agent, **{"Team|t": "Maps"})
+    agent.outcomes[FORM] = RuntimeError("x")
+    run = ready.post(f"/api/jobs/{job_id}/form").json()
+    for _ in range(200):
+        if ready.get(f"/api/runs/{run['run_id']}").json()["status"] == "failed":
+            break
+        time.sleep(0.02)
+    quill = jobs(ready)["Quill"]
+    assert (quill["form"]["open"], quill["why_yours"], len(quill["form"]["questions"])) == (False, NOT_SENT, 2)
+    assert agent.typed == {"Team|t": "Maps"}
+
+
+def test_a_started_form_stays_listed_and_only_a_few_are_open_at_once(ready, agent):
+    job_id = start_form(ready, agent)
+    services = ready.app.state.services
+    services.matches._run("UPDATE matches SET found_on = '2020-01-01'")
+    assert set(jobs(ready)) == {"Quill"}
+    for number in range(3):
+        services.log.save(Run(run_id=f"f{number}", kind="form", title="x", job_id=f"j{number}", status="running", started_at=datetime.now(UTC)))
+    refused = ready.post(f"/api/jobs/{job_id}/form")
+    assert refused.status_code == 409 and "3 forms are open" in refused.json()["detail"]
 
 
 def test_an_unconfirmed_application_is_never_sent_again(ready, agent):

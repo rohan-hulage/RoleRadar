@@ -87,7 +87,21 @@ A job is left for you if any of these is true. The card says which:
 - the agent already sent 3 applications to that company in 30 days
 
 It also stops at a daily limit (50). **Open filled-in form** opens the form in Chrome with your resume attached and
-your details filled in, and you press Submit. What you type there yourself is kept for the next form, once you have sent it.
+your details filled in, and you press Submit.
+
+You can take as long as you like. In the job list, forms that you started come first, then those that stopped the agent at a
+question, then the others it can fill in for you. The job's card shows the questions that are left. Answer them there, or in
+Chrome:
+
+- What you type in Chrome is saved within a second, and filled in again when you choose **Continue form**. That also holds
+  if you close the window, or if the app or the computer stops.
+- Not saved: boxes you tick, because that often means you agree to something, files you attach yourself, passwords, and
+  codes that a site sends you, because they work once.
+- A window that you do not touch for 3 hours is closed. Up to 3 can be open at once.
+- A form that you opened is never sent by the agent. Its job stays listed until you send it, or say **I applied** or
+  **Not for me**, which also deletes what you typed.
+- A short answer is also used on other forms: at once if you give it on the card, and otherwise once you have sent the
+  form. A long text is for its own job only.
 
 - The resume counts as attached only once the page shows it. A page that is still starting can drop the file, so the agent
   waits for the page and tries up to 3 times.
@@ -99,6 +113,8 @@ your details filled in, and you press Submit. What you type there yourself is ke
 - Nothing is guessed. That your resume does not mention a skill is never a "No". Agreements, salary, the right to work and
   questions about you as a person are only answered with what you saved. If a form insists on a personal question and offers
   "prefer not to say", the agent chooses that.
+- If a list of schools does not have your college, the agent looks for your university, also under its older names. A resume
+  often names only the college, so add the university in Settings.
 - Texts in your own voice are drafted only in forms that you send yourself.
 - The form is checked before anything is typed or uploaded, so a form the agent cannot finish never gets
   your resume.

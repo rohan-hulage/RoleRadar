@@ -104,8 +104,13 @@ def education(resume: Resume) -> dict[str, str]:
             found["Field of study"] = subject[1]
         near = [line, *(resume.lines[n] for n in (i - 1, i + 1) if 0 <= n < len(resume.lines) and n not in unsafe)]
         parts = [part.strip() for each in near for part in re.split(r"\s*[,|•·]\s*|\s+[-–—]\s+", DATE_RANGE.sub("|", each))]
-        if school := next((part for part in parts if _SCHOOL.search(part) and not _DEGREE.search(part)), None):
-            found["School"] = school
+        schools = [part for part in parts if _SCHOOL.search(part) and not _DEGREE.search(part)]
+        if schools:
+            found["School"] = schools[0]
+            # "Hill College, Hill University" names the university of the college.
+            both = next(each for each in near if schools[0] in each)
+            if university := next((part for part in schools[1:] if part in both and "university" in part.lower()), None):
+                found["University"] = university
         if dates := DATE_RANGE.search(line):
             start_name, start_number, start, end_name, end_number, end, _ = dates.groups()
             stated = {

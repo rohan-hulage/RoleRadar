@@ -113,7 +113,7 @@ function Details() {
     );
   };
   return (
-    <Section title="Your details for application forms" note="Read from your resume where it states them. Fill in the empty boxes, because many forms ask for them. The agent never guesses. It also keeps what you type yourself in a form it opened for you, once you have sent it.">
+    <Section title="Your details for application forms" note="Read from your resume where it states them. Fill in the empty boxes, because many forms ask for them. The agent never guesses. It also keeps what you type yourself in a form it opened for you, once you have sent it, except for one-time codes.">
       <form
         className="space-y-5"
         onSubmit={(event) => {

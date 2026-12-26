@@ -1,5 +1,6 @@
 """Every job you applied to, however it got here, and what has happened since."""
 
+import json
 import re
 import uuid
 from datetime import date
@@ -7,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from roleradar.apply import NOT_SENT
 from roleradar.models import FormAnswer
 from roleradar.scoring import words
 from roleradar.storage import Store
@@ -48,6 +50,8 @@ class Attempt(BaseModel):
     reason: str = ""
     questions: list[str] = []  # Required, and not answered by your resume or saved answers.
     options: dict[str, list[str]] = {}  # The choices of those questions that have some.
+    long: list[str] = []  # Those that ask for a text about this job.
+    by_you: bool = False  # You opened the form, so only you send it.
     has_bot_check: bool = False
     tried_on: date
 
@@ -71,6 +75,7 @@ class Applications(Store):
     CREATE TABLE IF NOT EXISTS seen_emails (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS seen_alerts (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS attempts (job_id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS drafts (form TEXT PRIMARY KEY, value TEXT NOT NULL);
     """
 
     def all(self) -> list[Application]:
@@ -108,10 +113,27 @@ class Applications(Store):
     def close_attempts(self) -> None:
         """Called when the app starts. Whatever was still going on then was cut off."""
         for attempt in self.attempts():
-            if attempt.state == "trying":
+            if attempt.state == "trying" and attempt.by_you:
+                self.save_attempt(attempt.model_copy(update={"state": "yours", "reason": NOT_SENT}))
+            elif attempt.state == "trying":
                 self.forget_attempt(attempt.job_id)
             elif attempt.state == "pressed":
                 self.save_attempt(attempt.model_copy(update={"state": "yours", "reason": NOT_CONFIRMED}))
+
+    # A form is known by its link, because the ID of a job changes with the text of its posting.
+
+    def draft(self, job_id: str, url: str | None) -> dict[str, str]:
+        """What you typed in a form that is not sent yet, by "question|name on the form"."""
+        rows = self._run("SELECT value FROM drafts WHERE form = ?", (url or job_id,))
+        return json.loads(rows[0][0]) if rows else {}
+
+    def save_draft(self, job_id: str, url: str | None, typed: dict[str, str]) -> None:
+        self._run("INSERT OR REPLACE INTO drafts VALUES (?, ?)", (url or job_id, json.dumps(typed)))
+
+    def close_form(self, job_id: str, url: str | None) -> None:
+        """You applied, or do not want this job."""
+        self.forget_attempt(job_id)
+        self._run("DELETE FROM drafts WHERE form = ?", (url or job_id,))
 
     # ----- Jobs you are not interested in -----
 

@@ -73,7 +73,7 @@ def test_the_choice_that_says_the_same_is_found(options, value, expected):
         ("What is your highest level of education?", "Bachelor's degree"),
         ("Who is your current (or most recent) employer?", "Lanternfish Payments"),
         ("Where have you most recently worked?", "Lanternfish Payments"), ("What is your current location?", "Bengaluru"),
-        ("School/University", "Hillview Institute"), ("Degree", "B.Tech"), ("Discipline", "Computer Science"),
+        ("School/University", "Hillview Institute"), ("University", "Hillview Institute"), ("Degree", "B.Tech"), ("Discipline", "Computer Science"),
         ("Education: Start date year", "2014"), ("Education: Start date month", None), ("Start date year", None),
     ],
 )  # fmt: skip
@@ -207,11 +207,43 @@ def test_all_wordings_of_a_missing_detail_are_one_question_to_you(question, kind
           "Education start month": "September", "Education start year": "2009", "Education end month": "June", "Education end year": "2013"}),
         (["Bachelor of Engineering in Mechanical Engineering", "Hill University, 2015 - 2019"],
          {"Degree": "Bachelor of Engineering", "Field of study": "Mechanical Engineering", "School": "Hill University"}),
+        (["BE in Physics", "Hill College, Hill University, 2015 - 2019"],
+         {"Degree": "BE", "Field of study": "Physics", "School": "Hill College", "University": "Hill University"}),
         (["It must be in Pune"], {}),
     ],
 )  # fmt: skip
 def test_education_is_read_only_where_it_is_clear(lines, expected):
     assert education(Resume(name="r", lines=["Ann Lee", "Education", *lines, "Skills", "MS Office"])) == expected
+
+
+def test_the_university_is_given_where_a_list_does_not_have_the_college():
+    answers = Answers(Known(resume=MAYA, saved={"University": "University of Mumbai"}))
+
+    def choose(label, *options):
+        return answers.get(Question(text=label, options=list(options)))
+
+    assert choose("School", "Hillview Institute", "University of Bombay") == "Hillview Institute"
+    assert choose("School", "Hill College", "University of Bombay") == "University of Bombay"  # Its name until 1996.
+    assert choose("School", "Hill College", "Other") is None
+    assert (choose("School"), choose("University")) == ("Hillview Institute", "University of Mumbai")
+    names = ["University of Mumbai", "Mumbai University", "University of Bombay"]
+    assert answers.others(Question(text="School *")) == names
+    assert answers.others(Question(text="Degree")) == []
+    assert Answers(Known(resume=MAYA)).others(Question(text="School")) == []  # No university is made up.
+
+
+def test_a_university_you_choose_yourself_does_not_replace_your_college():
+    typed = {"School": "University of Bombay", "Notice period?": "60 days"}
+    assert Answers(Known(resume=MAYA)).to_keep(typed) == {"University": "University of Bombay", "Notice period?": "60 days"}
+    assert Answers(Known(resume=MAYA)).to_keep({"School": "Other"}) == {}
+    assert Answers(Known()).to_keep({"School": "Hill College"}) == {"School": "Hill College"}
+
+
+def test_a_code_that_works_once_is_not_kept_or_used_again():
+    assert Answers(Known()).to_keep({"Security code": "123456", "Enter the OTP": "1", "Postal code": "411001"}) == {"Postal code": "411001"}
+    answers = Answers(Known(saved={"Security code": "123456", "Country code": "+91"}))
+    assert answers.get(Question(text="Security code *")) is None
+    assert answers.get(Question(text="Country code")) == "+91"
 
 
 # ---------- Claude ----------

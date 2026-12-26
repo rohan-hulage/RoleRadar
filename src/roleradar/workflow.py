@@ -19,6 +19,7 @@ from roleradar.applications import (
     new_id,
 )
 from roleradar.apply import (
+    NOT_SENT,
     ApplyError,
     ChromeMissing,
     Outcome,
@@ -39,6 +40,8 @@ from roleradar.sources import Collected, collect_jobs
 from roleradar.sources.http import SourceError
 
 MAX_FAILURES_IN_A_ROW = 3
+OPEN_IN_CHROME = "The form is open in Chrome. What you type there is saved."
+_LEFT = {"questions", "options", "long"}  # What a form still needs.
 
 # Called after each step with the step name, what happened, and the job title if there is one.
 Report = Callable[[str, str, str | None], None]
@@ -224,35 +227,53 @@ class Applicant:
         return outcome
 
     def open_for_you(self, match: Match, address: str, answers: Answers, file: Path, stop: threading.Event) -> Outcome:
-        """Fill in the form in a window, for you to check and send. What you type yourself is kept for the next form."""
-        attempt = self._begin(match)
+        """Fill in the form in a window, for you to check and send.
+
+        What you type is saved as you go, and filled in again if you open the form later. Once you have sent it, your
+        answers are also kept for the next form.
+        """
+        earlier = next((a for a in self._applications.attempts() if a.job_id == match.job_id or (a.url and a.url == match.url)), None)
+        known = earlier.model_dump(include={*_LEFT, "has_bot_check"}) if earlier else {}
+        attempt = self._begin(match, by_you=True, reason=OPEN_IN_CHROME, **known)
+
+        def keep(typed: dict[str, str], left: Outcome) -> None:
+            nonlocal attempt
+            attempt = attempt.model_copy(update=left.model_dump(include=_LEFT))
+            self._applications.save_draft(match.job_id, match.url, typed)
+            self._applications.save_attempt(attempt)
+
         try:
-            outcome = open_for_you(address, answers, file, self._step(match), stop)
+            typed = self._applications.draft(match.job_id, match.url)
+            outcome = open_for_you(address, answers, file, self._step(match), stop, typed=typed, keep=keep)
         except ApplyError as error:
-            outcome = Outcome(note=str(error))
+            outcome = Outcome(note=str(error), **attempt.model_dump(include=_LEFT))
+        except Exception:
+            self._applications.save_attempt(attempt.model_copy(update={"state": "yours", "reason": NOT_SENT}))
+            raise
         self._finish(match, attempt, outcome, "you")
-        if outcome.learned:
-            self._applications.save_answers(outcome.learned)
-            self._report("remember", f"Your answers are kept for the next form: {', '.join(outcome.learned)}.", match.title)
+        if learned := answers.to_keep(outcome.learned):
+            self._applications.save_answers(learned)
+            self._report("remember", f"Your answers are kept for the next form: {', '.join(learned)}.", match.title)
         return outcome
 
-    def _begin(self, match: Match) -> Attempt:
+    def _begin(self, match: Match, **known) -> Attempt:
         attempt = Attempt(
-            job_id=match.job_id, url=match.url, company=match.company, state="trying", tried_on=date.today()
+            job_id=match.job_id, url=match.url, company=match.company, state="trying", tried_on=date.today(), **known
         )
         self._applications.save_attempt(attempt)
         return attempt
 
     def _finish(self, match: Match, attempt: Attempt, outcome: Outcome, sent_by: str) -> None:
         self._report("result", outcome.note, match.title)
-        # You may have marked it as applied while the form was open. That is kept.
-        if outcome.submitted and self._applications.for_job(match.job_id, match.url) is None:
+        # You may have marked it as applied, or as not for you, while the form was open. That is kept.
+        applied = self._applications.for_job(match.job_id, match.url) is not None
+        if outcome.submitted and not applied:
             self._applications.save(application_for(match, sent_by, outcome.note, outcome.filled))
-        if outcome.submitted:
-            self._applications.forget_attempt(match.job_id)
+        if outcome.submitted or applied or self._applications.hidden() & {match.job_id, match.url}:
+            self._applications.close_form(match.job_id, match.url)
         else:
-            left = {"state": "yours", "reason": outcome.note, "questions": outcome.questions, "options": outcome.options}
-            self._applications.save_attempt(attempt.model_copy(update=left | {"has_bot_check": outcome.has_bot_check}))
+            result = {"state": "yours", "reason": outcome.note, "has_bot_check": outcome.has_bot_check or attempt.has_bot_check}
+            self._applications.save_attempt(attempt.model_copy(update=result | outcome.model_dump(include=_LEFT)))
 
     def _step(self, match: Match) -> Callable[[str, str], None]:
         return lambda step, detail: self._report(step, detail, match.title)

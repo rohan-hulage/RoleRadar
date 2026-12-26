@@ -3,6 +3,7 @@
 import os
 import tempfile
 import threading
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -17,13 +18,13 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from roleradar.activity import NO_NEW_ALERTS, RunLog, Runner
+from roleradar.activity import FORMS_AT_ONCE, NO_NEW_ALERTS, RunLog, Runner
 from roleradar.applicant import YES_OR_NO, Answers, Known, details_from
 from roleradar.applications import Application, Applications, Attempt, State, new_id
 from roleradar.apply import PageDidNotOpen, form_address
 from roleradar.assistant import Assistant
 from roleradar.autopilot import Autopilot
-from roleradar.choices import plain
+from roleradar.choices import is_one_time, plain
 from roleradar.config import ConfigError, data_dir
 from roleradar.graph import forget_resume, make_checkpointer
 from roleradar.intake import still_suits
@@ -84,6 +85,14 @@ def _web_link(url: str | None) -> str | None:
     return url or None
 
 
+class FormLeft(BaseModel):
+    """A form that stopped the agent, or that you opened and have not sent."""
+
+    open: bool  # In Chrome, right now.
+    started: bool  # You opened it, and what you typed is saved.
+    questions: list[Question]  # What it still needs from you.
+
+
 class JobRow(Match):
     """One job on the jobs page."""
 
@@ -92,6 +101,7 @@ class JobRow(Match):
     pay: PayReport | None  # From the web, if the posting does not state it.
     agent: Literal["next", "applying", "yours"]
     why_yours: str | None  # Why the agent does not apply by itself.
+    form: FormLeft | None
 
 
 class JobsView(BaseModel):
@@ -116,7 +126,6 @@ class JobView(BaseModel):
     recommendation: Recommendation
     warnings: list[str]
     application: Application | None
-    attempt: Attempt | None
     your_years: float | None
 
 
@@ -160,18 +169,9 @@ class EmailView(BaseModel):
     next_check: datetime | None
 
 
-class Asked(BaseModel):
-    """A question on the forms of listed jobs that the agent has no answer to."""
-
-    question: str
-    options: list[str]
-    jobs: int  # How many of the listed jobs ask it.
-
-
 class AnswersView(BaseModel):
     details: dict[str, str | None]  # What forms often ask for, from your resume or your answers.
     saved: dict[str, str]
-    asked: list[Asked]  # The ones that most jobs ask come first.
 
 
 class SignIn(BaseModel):
@@ -222,31 +222,43 @@ class Services:
         return with_resume(self.app_settings().preferences, self.settings.resumes())
 
     def row(self, match: Match, places: list[str], autopilot: Autopilot) -> JobRow:
-        why = autopilot.why_yours(match)
+        why, attempt = autopilot.why_yours(match), autopilot.attempt(match)
+        applying = autopilot.is_trying(match) and not attempt.by_you
         return JobRow(
             **match.model_dump(),
             near_you=bool(places) and place_rank(match.place, places) == 0,
             can_fill=self.form_address(match) is not None and self.resume_for(match) is not None,
             pay=None if match.salary else self.pay.find(match, date.today()),
-            agent="applying" if autopilot.is_trying(match) else "yours" if why else "next",
+            agent="applying" if applying else "yours" if why else "next",
             why_yours=why,
+            form=self.form_left(attempt) if attempt else None,
         )
 
     def form_address(self, match: Match) -> str | None:
         return form_address(match.url, INDIA["greenhouse"] | self.app_settings().sources.greenhouse, match.company)
 
-    def answers_for(self, company: str = "", place: str | None = None, resume: Resume | None = None) -> Answers:
-        """What the agent answers on the forms of a company. Claude is not asked."""
-        return Answers(self._known(company, place, resume))
+    def form_left(self, attempt: Attempt) -> FormLeft | None:
+        questions = self.unanswered(attempt)
+        is_open = attempt.state == "trying"
+        if attempt.state == "pressed" or (is_open and not attempt.by_you) or not (questions or attempt.by_you):
+            return None
+        return FormLeft(open=is_open, started=attempt.by_you, questions=questions)
 
-    def _known(self, company: str, place: str | None, resume: Resume | None) -> Known:
+    def answers_for(self, company: str = "", place: str | None = None, draft: dict[str, str] | None = None) -> Answers:
+        """What the agent answers on the forms of a company. Claude is not asked."""
+        return Answers(self._known(company, place, None, draft or {}))
+
+    def _known(self, company: str, place: str | None, resume: Resume | None, draft: dict[str, str]) -> Known:
         resume = resume or next(iter(self.settings.resumes()), None)
-        saved = self.applications.answers()
+        typed = [(key.rpartition("|")[0], value) for key, value in draft.items()]
+        labels = Counter(label for label, _ in typed if label)  # Two questions of one form can have the same words.
+        saved = self.applications.answers() | {label: value for label, value in typed if labels[label] == 1}
         return Known(resume=resume, saved=saved, wanted=self.preferences(), company=company, place=place)
 
     def thinking_answers(self, match: Match, resume: Resume, report: Report, drafts: bool) -> Answers:
         """The same, and Claude is asked about the questions that no rule answers."""
-        known, reader = self._known(match.company, match.place, resume), make_form_reader()
+        draft = self.applications.draft(match.job_id, match.url)
+        known, reader = self._known(match.company, match.place, resume, draft), make_form_reader()
         if reader is None or not self.app_settings().ask_claude:
             return Answers(known)
         assistant = Assistant(reader, self.applications, lambda step, detail: report(step, detail, match.title), drafts)
@@ -255,24 +267,30 @@ class Services:
     def unanswered(self, attempt: Attempt) -> list[Question]:
         """The questions that stopped the agent and still have no answer. One for a detail is named after the detail."""
         match = self.matches.find(attempt.job_id)
-        answers = self.answers_for(attempt.company, match.place if match else None)
-        questions = [Question(text=text, options=attempt.options.get(text, [])) for text in attempt.questions]
-        return [_by_detail(question, answers) for question in questions if not _is_answered(question, answers)]
+        draft = self.applications.draft(attempt.job_id, attempt.url)
+        answers = self.answers_for(attempt.company, match.place if match else None, draft)
+        left = {}
+        for text in attempt.questions:
+            question = Question(text=text, options=attempt.options.get(text, []), kind="long" if text in attempt.long else "text")
+            if not is_one_time(text) and not _is_answered(question, answers):
+                named = _by_detail(question, answers)
+                left.setdefault(plain(named.text), named)  # Two questions of one form can ask for the same detail.
+        return list(left.values())
 
     def open_jobs(self) -> list[Match]:
         """Best first. Jobs that fit what you want now, and that you have not applied to or hidden.
 
-        Old ones are left out, because they have often closed.
+        Old ones are left out, because they have often closed. A form that you started stays until you are done with it.
         """
+        started = {key for a in self.applications.attempts() if a.by_you for key in (a.job_id, a.url) if key}
         wanted = self.preferences()
         applied, hidden = applied_keys(self.applications.all()), self.applications.hidden()
         oldest = date.today() - timedelta(days=MAX_JOB_AGE_DAYS)
         return [
             match
             for match in self.matches.all()
-            if match.found_on >= oldest
+            if (started & {match.job_id, match.url} or (match.found_on >= oldest and still_suits(match, wanted)))
             and not (match.closes_on and match.closes_on < date.today())
-            and still_suits(match, wanted)
             and not applied & {match.job_id, match.url, role_key(match.title, match.company)}
             and not hidden & {match.job_id, match.url}
         ]
@@ -285,8 +303,9 @@ class Services:
 
     def delete_resume(self, name: str) -> bool:
         """Delete the file, its text, and every saved scoring that contains the text."""
-        if any(run.status in ("queued", "running") for run in self.log.recent()):
-            raise HTTPException(409, "The agent is working. Remove the resume when it has finished.")
+        if active := self.log.active():
+            form = "A form is open in Chrome. Close it" if active[0].kind == "form" else "The agent is working. Wait for it"
+            raise HTTPException(409, f"{form}, then remove the resume.")
         if not self.settings.delete_resume(name):
             return False
         self.matches.forget(forget_resume(self.checkpointer, name))
@@ -474,11 +493,16 @@ class Services:
             raise HTTPException(409, "The agent cannot use this site's form. Open the posting and apply there.")
         if self.applications.for_job(match.job_id, match.url):
             raise HTTPException(409, "You already applied to this job.")
-        if self.autopilot().is_trying(match):
+        attempt = self.autopilot().attempt(match)
+        if attempt and attempt.state != "yours" and not attempt.by_you:
             raise HTTPException(409, "The agent is working on this form right now.")
         chosen = self.resume_for(match)
         if chosen is None:
             raise HTTPException(409, f"Add {match.resume_name} again in Settings. Forms need the file itself.")
+
+        others = {run.job_id for run in self.log.active() if run.kind == "form"} - {match.job_id}
+        if len(others) >= FORMS_AT_ONCE:
+            raise HTTPException(409, f"{len(others)} forms are open in Chrome. Send or close one first. What you typed there is saved.")
 
         def work(report: Report) -> tuple[str, str | None]:
             resume, file = chosen
@@ -586,7 +610,6 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         return JobView(
             match=services.row(match, services.preferences().locations, autopilot),
             application=services.applications.for_job(job_id, match.url),
-            attempt=next((a for a in autopilot.attempts if a.job_id == job_id), None),
             your_years=autopilot.years,
             **shown,
         )
@@ -600,18 +623,35 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         """Open the filled-in form in a window on this computer, for you to send."""
         return services.start_form(services.match(job_id))
 
+    @app.put("/api/jobs/{job_id}/answers", status_code=204)
+    def answer_form(job_id: str, changed: dict[str, str]) -> None:
+        """Answers to what the form of this job still needs."""
+        attempt = services.autopilot().attempt(services.match(job_id))
+        if attempt is None or attempt.state != "yours":
+            raise HTTPException(409, "This form is open in Chrome, so answer it there." if attempt else "This job has no open questions.")
+        # A text about this job is kept for this form only. Other answers help with every form that asks the same.
+        texts = {question.text for question in services.unanswered(attempt) if question.kind == "long"}
+        if ours := {f"{asked}|": answer.strip() for asked, answer in changed.items() if asked in texts and answer.strip()}:
+            form = attempt.job_id, attempt.url
+            services.applications.save_draft(*form, services.applications.draft(*form) | ours)
+        others = {asked: answer for asked, answer in changed.items() if asked not in texts and answer.strip()}
+        services.applications.save_answers(others)
+        services.start_applying()  # An answer can be all that was missing.
+
     @app.post("/api/jobs/{job_id}/applied")
     def applied(job_id: str) -> Application:
         """You applied yourself."""
         match = services.match(job_id)
         if known := services.applications.for_job(job_id, match.url):
             return known
-        services.applications.forget_attempt(job_id)
+        services.applications.close_form(job_id, match.url)
         return services.applications.save(application_for(match, "you"))
 
     @app.post("/api/jobs/{job_id}/hide", status_code=204)
     def hide(job_id: str) -> None:
-        services.applications.hide(job_id, services.match(job_id).url)
+        match = services.match(job_id)
+        services.applications.hide(job_id, match.url)
+        services.applications.close_form(job_id, match.url)
 
     @app.get("/api/runs")
     def runs() -> list[Run]:
@@ -691,17 +731,9 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
 
     @app.get("/api/answers")
     def answers() -> AnswersView:
-        listed = {match.job_id for match in services.open_jobs()}
-        asked: dict[str, Asked] = {}
-        for attempt in services.applications.attempts():
-            if attempt.job_id in listed:
-                # Two questions of one form can ask for the same detail.
-                for key, question in {plain(question.text): question for question in services.unanswered(attempt)}.items():
-                    asked.setdefault(key, Asked(question=question.text, options=question.options, jobs=0)).jobs += 1
         return AnswersView(
             details=services.answers_for().details(),
             saved=services.applications.answers(),
-            asked=sorted(asked.values(), key=lambda item: -item.jobs),
         )
 
     @app.put("/api/answers")

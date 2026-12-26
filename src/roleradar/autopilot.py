@@ -36,12 +36,12 @@ class Autopilot:
         self._sent_lately = [a.company for a in sent if self.today - a.applied_on < RECENT]
 
     def is_trying(self, match: Match) -> bool:
-        attempt = self._attempt(match)
+        attempt = self.attempt(match)
         return attempt is not None and attempt.state != "yours"
 
     def why_yours(self, match: Match) -> str | None:
         """None if the agent will apply."""
-        attempt = self._attempt(match)
+        attempt = self.attempt(match)
         if attempt and not self._can_try_again(attempt):
             return attempt.reason
         if match.partial:
@@ -65,10 +65,10 @@ class Autopilot:
             return None
         return next((m for m in matches if m.job_id not in skip and self.why_yours(m) is None), None)
 
-    def _attempt(self, match: Match) -> Attempt | None:
+    def attempt(self, match: Match) -> Attempt | None:
         return self._by_job.get(match.job_id) or self._by_job.get(match.url or "")
 
     def _can_try_again(self, attempt: Attempt) -> bool:
-        """Once you have answered everything that stopped the agent."""
-        open_again = attempt.state == "yours" and bool(attempt.questions) and not attempt.has_bot_check
+        """Once you have answered everything that stopped the agent. A form that you opened is never sent without you."""
+        open_again = attempt.state == "yours" and bool(attempt.questions) and not (attempt.has_bot_check or attempt.by_you)
         return open_again and self.is_answered(attempt)

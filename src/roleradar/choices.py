@@ -16,6 +16,13 @@ _MEAN_THE_SAME = [
     )
 ]
 DECLINE = _MEAN_THE_SAME[-1]
+# Lists of schools are often older than the university's present name.
+_UNIVERSITIES = [
+    ["Savitribai Phule Pune University", "University of Pune", "Pune University"],
+    ["University of Mumbai", "Mumbai University", "University of Bombay"],
+    ["Visvesvaraya Technological University", "VTU"],
+    ["Dr. A.P.J. Abdul Kalam Technical University", "Uttar Pradesh Technical University"],
+]
 # Each unit -> what it measures, and how much of it.
 _UNITS = {
     "day": ("days", 1), "week": ("days", 7), "month": ("days", 30), "year": ("years", 1), "yr": ("years", 1),
@@ -29,6 +36,20 @@ _ABOVE = re.compile(r">|\d\s*\+|\b(?:more|over|above|at least|greater)\b", re.IG
 
 def plain(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.lower()))
+
+
+_ONE_TIME = re.compile(r"\b(?:security|verification|confirmation|authentication|one time) (?:code|pin|password)\b|\b(?:otp|passcode)\b")
+
+
+def is_one_time(question: str) -> bool:
+    """A code that a site sends you works once, so it is never kept."""
+    return bool(_ONE_TIME.search(plain(question)))
+
+
+def university_names(name: str) -> list[str]:
+    """The name you gave, and then the other names of the same university."""
+    same = next((names for names in _UNIVERSITIES if plain(name) in map(plain, names)), [])
+    return [name, *(other for other in same if plain(other) != plain(name))]
 
 
 def pick(options: list[str], answer: str) -> str | None:

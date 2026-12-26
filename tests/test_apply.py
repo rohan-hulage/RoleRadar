@@ -1,8 +1,11 @@
 """The form-filling agent, against made-up forms on this computer. Nothing is sent anywhere."""
 
+import json
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,28 +41,31 @@ def apply(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "WAIT_AFTER_SUBMIT_SECONDS", 1.5)
     monkeypatch.setattr(agent, "ATTACH_WAITS", (0, 0.2, 0.2))
     monkeypatch.setattr(agent, "SEE_RESUME_SECONDS", 1)
+    monkeypatch.setattr(agent, "SEARCH_LIST_SECONDS", 1)
     handler = partial(SimpleHTTPRequestHandler, directory=tmp_path)
     handler.func.log_message = lambda *_: None
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    resume, steps = load_resume(RESUME), []
+    resume, steps, saved_typing = load_resume(RESUME), [], []
 
-    def run(extra="", saved=None, page=None, for_you=False, think=None, wait=1.5):
+    def run(extra="", saved=None, page=None, for_you=False, think=None, wait=1.5, typed=None):
         steps.clear()
+        saved_typing.clear()
         (tmp_path / "form.html").write_text(page or FORM.replace("EXTRA", extra), encoding="utf-8")
         address = f"http://127.0.0.1:{server.server_port}/form.html"
         try:
             answers = Answers(Known(resume=resume, saved=saved or {}, company="Acme"), think)
             shared = address, answers, RESUME, lambda *step: steps.append(step)
             if for_you:
-                return open_for_you(*shared, threading.Event(), hidden=True, wait_seconds=wait)
+                keep = lambda typed, left: saved_typing.append((dict(typed), left.questions))  # noqa: E731
+                return open_for_you(*shared, threading.Event(), typed, keep, hidden=True, wait_seconds=wait)
             return apply_alone(*shared, lambda: steps.append(("before submit", "")))
         except ApplyError as error:
             if "Google Chrome could not" in str(error):
                 pytest.skip("Google Chrome is not installed")
             raise
 
-    run.steps = steps
+    run.steps, run.kept = steps, saved_typing
     yield run
     server.shutdown()
 
@@ -75,7 +81,10 @@ def test_a_simple_form_is_filled_in_and_sent(apply):
 def test_a_form_opened_for_you_is_filled_in_and_left_to_you(apply):
     outcome = apply(NOTICE, for_you=True)
     assert not outcome.submitted and "Full name" in outcome.filled and outcome.questions == ["Notice period?"]
-    assert apply.steps[-1][1] == "In the Chrome window, answer what is left (1), check the answers, then press Submit."
+    assert apply.steps[-1][1] == (
+        "In the Chrome window, answer what is left (1), check the answers, then press Submit. "
+        "What you type is saved, so you can also go on later."
+    )
     assert outcome.options == {"Notice period?": ["30 days", "60 days"]}
 
 
@@ -218,6 +227,16 @@ def test_dates_say_what_they_are_of_and_a_school_is_searched_by_typing(apply):
     assert outcome.submitted and list(outcome.filled.values())[3:] == ["Hillview Institute", "2014", "2018"]
 
 
+def test_a_list_without_the_college_is_searched_for_the_university(apply):
+    lists = """<div class="shell"><label for="school">School *</label><input id="school" role="combobox" aria-required="true"
+      oninput="s.innerHTML = 'university of bombay'.startsWith(this.value.toLowerCase()) && this.value
+        ? '<div role=option>University of Bombay</div>' : ''">
+      <div id="s" onclick="school.value = event.target.innerText; this.innerHTML = ''"></div></div>"""
+    assert apply(lists).questions == ["School"]
+    outcome = apply(lists, saved={"University": "University of Mumbai"})
+    assert outcome.submitted and outcome.filled["School"] == "University of Bombay"
+
+
 def test_what_you_type_yourself_is_kept_for_the_next_form(apply):
     # Some time after the agent has typed the email, "you" choose an answer and send the form.
     typed = NOTICE + """<script>document.querySelector("[name=email]").oninput = () => setTimeout(() => {
@@ -225,6 +244,71 @@ def test_what_you_type_yourself_is_kept_for_the_next_form(apply):
       setTimeout(() => document.querySelector("form").requestSubmit(), 900) }, 2500)</script>"""
     outcome = apply(typed, for_you=True, wait=6)
     assert (outcome.submitted, outcome.learned) == (True, {"Notice period?": "60 days"})
+
+
+MORE = """<label>Why Acme? * <textarea name="why" required></textarea></label>
+<label>Security code * <input name="code" required></label>
+<label><input type="checkbox" name="ok" required> I agree to the terms *</label>"""
+YOU_TYPE = """<script>document.querySelector("[name=email]").oninput = () => setTimeout(() => {
+  document.querySelector("[name=n][value='2']").click(); document.querySelector("[name=why]").value = "I like maps.";
+  document.querySelector("[name=code]").value = "123456"; document.querySelector("[name=ok]").click() }, 2500)</script>"""
+
+
+@pytest.mark.parametrize("you_close", [None, "the window", "Chrome"])
+def test_what_you_type_is_saved_as_you_go_and_filled_in_again(apply, monkeypatch, you_close):
+    wait_for_confirmation, closed = agent._wait_for_confirmation, []
+
+    def wait(page, already_said, stop, seconds, watch):
+        def then_close():
+            if (changed := watch()) and you_close:
+                (page if you_close == "the window" else page.context.browser).close()
+                closed.append(you_close)
+            return changed
+
+        return wait_for_confirmation(page, already_said, stop, 60 if you_close else seconds, then_close)
+
+    monkeypatch.setattr(agent, "_wait_for_confirmation", wait)
+    outcome = apply(NOTICE + MORE + YOU_TYPE, for_you=True, wait=4)
+    monkeypatch.setattr(agent, "_wait_for_confirmation", wait_for_confirmation)
+    assert closed == ([you_close] if you_close else [])
+    assert not outcome.submitted and outcome.learned == {} and outcome.questions == []
+    assert apply.kept[0] == ({}, ["Notice period?", "Why Acme?", "Security code", "I agree to the terms"])
+    typed, left = apply.kept[-1]
+    # A code works once, and agreeing is for you to do again.
+    assert (sorted(typed.values()), left) == (["60 days", "I like maps."], [])
+
+    outcome = apply(NOTICE + MORE, for_you=True, typed=typed)
+    assert outcome.questions == ["Security code", "I agree to the terms"]
+    assert (outcome.filled["Notice period?"], outcome.filled["Why Acme?"]) == ("60 days", "I like maps.")
+    assert apply.kept[-1][0] == typed  # Still there for the next time.
+
+
+def test_answers_to_questions_with_the_same_or_no_name_return_to_their_own_place(apply):
+    twice = '<label>Year <input name="y"></label>' * 2
+    unnamed = '<div><label><input type="radio" name="u" value="1"><span></span></label><label><input type="radio" name="u" value="2"><span></span></label></div>'
+    type_it = """<script>document.querySelector("[name=email]").oninput = () => setTimeout(() => {
+      const [one, two] = document.querySelectorAll("[name=y]"); one.value = "2015"; two.value = "2019";
+      document.querySelector("[name=u][value='2']").click() }, 2500)</script>"""
+    apply(twice + unnamed + type_it, for_you=True, wait=4)
+    typed, _ = apply.kept[-1]
+    assert sorted(typed.values()) == ["2", "2015", "2019"]
+    show = "<script>setInterval(() => document.title = JSON.stringify([...new FormData(document.forms[0]).entries()]), 100)</script>"
+    seen, wait = [], agent._wait_for_confirmation
+    agent._wait_for_confirmation = lambda page, *rest: page.wait_for_timeout(300) or seen.append(page.title()) or False
+    try:
+        apply(twice + unnamed + show, for_you=True, typed=typed)
+    finally:
+        agent._wait_for_confirmation = wait
+    assert [value for name, value in json.loads(seen[0]) if name in "yu"] == ["2015", "2019", "2"]
+
+
+def test_the_window_stays_open_while_you_work_on_it(monkeypatch):
+    monkeypatch.setattr(agent, "_confirmations", lambda _page: 0)
+    page = SimpleNamespace(url="http://x/form", is_closed=lambda: False, wait_for_timeout=lambda _ms: time.sleep(0.02))
+    changes = iter([True] * 10)
+    started = time.monotonic()
+    assert not agent._wait_for_confirmation(page, 0, threading.Event(), 0.1, lambda: next(changes, False))
+    assert time.monotonic() - started > 0.28  # Ten changes, and then the time without any.
 
 
 @pytest.mark.parametrize(

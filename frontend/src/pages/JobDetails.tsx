@@ -3,21 +3,21 @@ import { useNavigate, useParams } from "react-router";
 import type { Evidence, JobView } from "../api";
 import { useApi } from "../hooks";
 import { Bar, Empty, ErrorNote, Loading, Notice, Page, Section, showDate, SourceLink, words } from "../ui";
-import { Facts, JobActions } from "./Jobs";
+import { Facts, FormQuestions, JobActions } from "./Jobs";
 
 export function JobDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data, error } = useApi<JobView>(`/jobs/${id}`);
+  const { data, error, reload } = useApi<JobView>(`/jobs/${id}`);
   if (!data) return <Page title="Job details">{error ? <ErrorNote>{error}</ErrorNote> : <Loading />}</Page>;
   return (
     <Page title={data.match.title} actions={!data.application && <JobActions job={data.match} onChange={() => navigate("/")} />}>
-      <Contents job={data} />
+      <Contents job={data} onChange={reload} />
     </Page>
   );
 }
 
-function Contents({ job }: { job: JobView }) {
+function Contents({ job, onChange }: { job: JobView; onChange: () => void }) {
   const [resume, setResume] = useState(job.recommendation.resume_name);
   const card = job.scores.find((item) => item.resume_name === resume)!;
   const evidence = job.evidence.find((item) => item.resume_name === resume)!;
@@ -52,12 +52,10 @@ function Contents({ job }: { job: JobView }) {
       {!job.application && job.match.why_yours && (
         <Notice>
           <p>{job.match.why_yours}</p>
-          {job.attempt && job.attempt.questions.length > 0 && (
-            <ul className="mt-1 list-disc space-y-1 pl-5">
-              {job.attempt.questions.map((question) => (
-                <li key={question}>{question}</li>
-              ))}
-            </ul>
+          {job.match.form && (
+            <div className="mt-2">
+              <FormQuestions job={job.match} onSaved={onChange} />
+            </div>
           )}
         </Notice>
       )}

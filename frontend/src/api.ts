@@ -28,6 +28,15 @@ export interface Job {
   pay: PayReport | null;
   agent: "next" | "applying" | "yours";
   why_yours: string | null;
+  form: FormLeft | null;
+}
+/** A form that stopped the agent, or that you opened and have not sent. */
+export interface FormLeft {
+  /** In Chrome, right now. */
+  open: boolean;
+  /** You opened it, and what you typed is saved. */
+  started: boolean;
+  questions: { text: string; options: string[]; kind: "text" | "long" | "choice" | "tick" }[];
 }
 /** Pay reported on the web. Without an amount, nothing reliable was found. */
 export interface PayReport {
@@ -104,7 +113,6 @@ export interface JobView {
   recommendation: { resume_name: string; reason: string };
   warnings: string[];
   application: Application | null;
-  attempt: { questions: string[]; tried_on: string } | null;
   your_years: number | null;
 }
 
@@ -172,8 +180,6 @@ export interface SettingsView {
 export interface AnswersView {
   details: Record<string, string | null>;
   saved: Record<string, string>;
-  /** Questions on the forms of listed jobs that the agent has no answer to. `jobs` is how many ask it. */
-  asked: { question: string; options: string[]; jobs: number }[];
 }
 
 /** Call the API. Failures become an Error with a message that can be shown as it is. */
