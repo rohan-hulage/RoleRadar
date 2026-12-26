@@ -21,6 +21,8 @@ export interface Job {
   /** Only if the posting states it. Otherwise see `pay`. */
   salary: string | null;
   posted_on: string | null;
+  /** For a job alert, the day the email came, because alerts do not give the posting date. */
+  emailed_on: string | null;
   near_you: boolean;
   can_fill: boolean;
   pay: PayReport | null;
@@ -44,6 +46,10 @@ export interface JobsView {
   only_places: boolean;
   applies_alone: boolean;
   applied_today: number;
+  last_search: string | null;
+  /** Null if searching by itself is turned off. */
+  next_search: string | null;
+  /** Newest first. */
   jobs: Job[];
 }
 
@@ -117,7 +123,7 @@ export const isActive = (run: Run) => run.status === "queued" || run.status === 
 
 export const WORK_MODES = ["remote", "hybrid", "onsite"] as const;
 export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
-export type Every = "day" | "week" | "never";
+export type Every = "hour" | "day" | "week" | "never";
 export interface EmailView {
   state: "not set up" | "ready" | "connected";
   /** The inbox that is read, or the one the agent asks for. */
@@ -138,7 +144,6 @@ export interface Settings {
   scoring: { weights: Record<string, number>; rules: Record<string, number> };
   sources: {
     jobs_per_search: number;
-    cache_hours: number;
     arbeitnow: boolean;
     remoteok: boolean;
     himalayas: boolean;
@@ -146,6 +151,7 @@ export interface Settings {
   search_every: Every;
   updates_every: "week" | "never";
   apply_alone: boolean;
+  ask_claude: boolean;
   apply_min_score: number;
   applications_per_day: number;
   pay_lookups: number;
@@ -161,7 +167,8 @@ export interface SettingsView {
 export interface AnswersView {
   details: Record<string, string | null>;
   saved: Record<string, string>;
-  asked: string[];
+  /** Questions on the forms of listed jobs that the agent has no answer to. `jobs` is how many ask it. */
+  asked: { question: string; options: string[]; jobs: number }[];
 }
 
 /** Call the API. Failures become an Error with a message that can be shown as it is. */

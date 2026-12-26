@@ -1,6 +1,7 @@
 """What to search for, read from your resumes. Used wherever you set no preference yourself."""
 
 import re
+from calendar import month_name
 from datetime import date
 
 from roleradar.evidence import DATE_RANGE, HEADINGS, find_evidence, find_years, sections
@@ -14,6 +15,11 @@ _ROLE = re.compile(
     r"\b(?:engineer|developer|programmer|architect|analyst|scientist|manager|designer|consultant|administrator"
     r"|specialist|tester|lead|director|officer|executive|coordinator|associate|accountant|writer|recruiter)\b",
     re.IGNORECASE,
+)
+_SCHOOL = re.compile(r"\b(?:university|institute|college|school|academy|polytechnic|IIT|NIT|IIIT|BITS)\b", re.IGNORECASE)
+_DEGREE = re.compile(
+    r"\b(?:Ph\.? ?D|(?:Bachelor|Master|Doctor)(?:['’]?s)?(?: of (?:Computer |Business |Applied )?[A-Z][a-z]+)?"
+    r"|[BM]\.? ?(?:Tech|Sc|Com|Eng)|[BM]\.?(?:E|S|A|CA|BA)|[BM]\.C\.A)\b\.?"
 )
 _TRAINEE = re.compile(r"\b(?:intern(?:ship)?|trainee|apprentice)\b", re.IGNORECASE)
 
@@ -63,6 +69,58 @@ def past_titles(resume: Resume) -> list[str]:
                 titles.append(part)
                 break
     return _unique(titles)
+
+
+def current_job(resume: Resume) -> tuple[str, str] | None:
+    """The title and company of the job you have now, if the resume writes them as "Title, Company, dates".
+
+    None if you left your last job, or if it is not clear which part is which.
+    """
+    unsafe = suspicious_lines(resume.lines)
+    for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
+        dates = DATE_RANGE.search(line)
+        if section != "experience" or i in unsafe or not dates or not dates[7]:
+            continue
+        parts = [part.strip(" ().") for part in re.split(r"\s*[,|•·@]\s*|\s+[-–—]\s+|\s+at\s+", line[: dates.start()] + line[dates.end() :])]
+        parts = [part for part in parts if part and not cities_in(part)]
+        if len(parts) == 2 and _ROLE.search(parts[0]) and not _ROLE.search(parts[1]):
+            return parts[0], parts[1]
+        return None
+    return None
+
+
+def education(resume: Resume) -> dict[str, str]:
+    """Your latest degree, by the names that forms use, if the resume writes it on one line with its dates and school near it."""
+    unsafe, inside = suspicious_lines(resume.lines), False
+    for i, line in enumerate(resume.lines):
+        if any(heading.match(line) for heading in HEADINGS.values()):
+            inside = line.lower().startswith("education")
+            continue
+        degree = _DEGREE.search(line)
+        if not inside or not degree or i in unsafe:
+            continue
+        found = {"Degree": degree[0].strip()}
+        if subject := re.match(r"\s*(?:degree\s*)?(?:in|,|-|–|:|\()\s*([A-Z][A-Za-z&]+(?: (?:and |& )?[A-Z][A-Za-z&]+){0,4})", DATE_RANGE.sub("|", line[degree.end() :])):
+            found["Field of study"] = subject[1]
+        near = [line, *(resume.lines[n] for n in (i - 1, i + 1) if 0 <= n < len(resume.lines) and n not in unsafe)]
+        parts = [part.strip() for each in near for part in re.split(r"\s*[,|•·]\s*|\s+[-–—]\s+", DATE_RANGE.sub("|", each))]
+        if school := next((part for part in parts if _SCHOOL.search(part) and not _DEGREE.search(part)), None):
+            found["School"] = school
+        if dates := DATE_RANGE.search(line):
+            start_name, start_number, start, end_name, end_number, end, _ = dates.groups()
+            stated = {
+                "Education start month": _month(start_name, start_number), "Education start year": start,
+                "Education end month": _month(end_name, end_number), "Education end year": end,
+            }  # fmt: skip
+            found |= {name: value for name, value in stated.items() if value}
+        return found
+    return {}
+
+
+def _month(name: str | None, number: str | None) -> str | None:
+    if name:
+        return next(month for month in month_name if month.lower().startswith(name.lower()) and month)
+    return month_name[int(number)] if number and 1 <= int(number) <= 12 else None
 
 
 def home_places(resume: Resume) -> list[str]:

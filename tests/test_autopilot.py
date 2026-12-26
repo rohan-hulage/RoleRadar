@@ -14,7 +14,7 @@ TODAY = date(2026, 12, 25)
 def pilot(**changes):
     normal = {
         "on": True, "min_score": 60, "per_day": 50, "years": 3.2, "applications": [], "attempts": [],
-        "can_answer": lambda question: question == "Notice period?", "form_address": lambda _: "https://form",
+        "is_answered": lambda attempt: attempt.questions == ["Notice period?"], "form_address": lambda _: "https://form",
         "has_file": lambda _: True, "today": TODAY,
     }  # fmt: skip
     return Autopilot(**normal | changes)

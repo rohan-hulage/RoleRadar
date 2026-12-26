@@ -14,6 +14,9 @@ MAX_BYTES = 30_000_000
 HEADERS = {"User-Agent": "personal-job-search/1.0", "Accept": "application/json"}
 
 
+NOT_CHANGED = object()
+
+
 class SourceError(Exception):
     """A source could not be used. The message is safe to show the user."""
 
@@ -27,7 +30,8 @@ class JobClient:
         self._sleep = sleep
         self._last_host: str | None = None
 
-    def get_json(self, url: str) -> object:
+    def get_json(self, url: str, version: str | None = None) -> tuple[object, str | None]:
+        """The reply and its version. With the `version` you already have, the reply is NOT_CHANGED if it is the same."""
         problem = ""
         for attempt in range(ATTEMPTS):
             if attempt == 0 and urlsplit(url).netloc == self._last_host:
@@ -35,14 +39,16 @@ class JobClient:
             self._last_host = urlsplit(url).netloc
             wait = 2.0**attempt
             try:
-                response = self._http.get(url)
+                response = self._http.get(url, headers={"If-None-Match": version} if version else None)
             except httpx2.TimeoutException:
                 problem = "it took too long to answer"
             except httpx2.TransportError:
                 problem = "it could not be reached"
             else:
                 if response.status_code == 200:
-                    return _parse(response)
+                    return _parse(response), response.headers.get("ETag")
+                if response.status_code == 304 and version:
+                    return NOT_CHANGED, version
                 if response.status_code == 404:
                     raise SourceError("there is no such board. Check the board name in sources.toml.")
                 if response.status_code != 429 and response.status_code < 500:

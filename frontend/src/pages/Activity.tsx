@@ -8,7 +8,7 @@ const SCORING = ["extract", "find_evidence", "score", "recommend"];
 const STEPS: Record<string, string[]> = {
   search: [...INTAKE, ...SCORING],
   alerts: [...INTAKE, ...SCORING],
-  form: ["open form", "fill in form", "wait for you"],
+  form: ["open form", "attach resume", "fill in form", "wait for you"],
 };
 const STATUS = { queued: "Waiting for its turn", running: "Running", done: "Finished", failed: "Failed" };
 
@@ -100,7 +100,7 @@ function RunView({ id }: { id: string }) {
 /** The workflow steps, with the one in progress marked. When many jobs run, it follows the current job. */
 function StepList({ run }: { run: Run }) {
   const steps = STEPS[run.kind] ?? [];
-  const last = run.events.at(-1);
+  const last = run.events.findLast((event) => steps.includes(event.step)); // Some events are only notes.
   const position = last ? steps.indexOf(last.step) : -1;
   const nextJob = ["search", "alerts"].includes(run.kind) && isActive(run) && position === steps.length - 1;
   const doneUpTo = nextJob ? INTAKE.length - 1 : position;

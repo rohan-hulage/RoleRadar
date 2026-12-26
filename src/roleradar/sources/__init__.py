@@ -14,10 +14,12 @@ from roleradar.models import Preferences, RawJob, SourcesConfig
 from roleradar.places import in_india, names_of
 from roleradar.roles import search_terms
 from roleradar.sources import boards
-from roleradar.sources.http import JobClient, SourceError
+from roleradar.sources.http import NOT_CHANGED, JobClient, SourceError
 
 _JOBS = TypeAdapter(list[RawJob])
 HIMALAYAS_PAGES = 2  # Of 20 jobs, for each job title.
+FRESH_HOURS = 0.75  # A source is not asked again within this time.
+ADZUNA_HOURS = 6  # Its free key allows a limited number of searches a day.
 
 
 class Collected(BaseModel):
@@ -31,6 +33,7 @@ class _Request(BaseModel):
     read: Callable[[object], list[RawJob]]
     secret: str = ""  # Added to the address only when it is sent, never to file names or messages.
     may_be_empty: bool = False  # A search that finds nothing is not a problem.
+    fresh_hours: float = FRESH_HOURS
 
 
 def adzuna_key() -> dict[str, str] | None:
@@ -78,6 +81,7 @@ def _requests(config: SourcesConfig, wanted: Preferences) -> list[_Request]:
                     read=boards.read_adzuna,
                     secret=f"&{urlencode(key)}",
                     may_be_empty=True,
+                    fresh_hours=ADZUNA_HOURS,
                 )
             )
     if config.arbeitnow:
@@ -97,7 +101,7 @@ def collect_jobs(
 
     def ask(requests: list[_Request]) -> list[Collected]:
         own_client = client or JobClient()
-        return [_collect_one(request, config.cache_hours, cache_dir, own_client) for request in requests]
+        return [_collect_one(request, cache_dir, own_client) for request in requests]
 
     # Different hosts are asked at the same time. Each one still gets one request at a time, with a gap.
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -108,14 +112,24 @@ def collect_jobs(
     )
 
 
-def _collect_one(request: _Request, cache_hours: float, cache_dir: Path, client: JobClient) -> Collected:
+def _collect_one(request: _Request, cache_dir: Path, client: JobClient) -> Collected:
     cache = cache_dir / f"{_file_name(request.label, request.url)}.json"
+    version_file = cache.with_suffix(".version")
     try:
-        jobs = _read_cache(cache, cache_hours)
-        if jobs is None:
-            jobs = _read(request, client.get_json(request.url + request.secret))
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_bytes(_JOBS.dump_json(jobs))
+        jobs = _read_cache(cache)
+        if jobs is None or _hours_old(cache) > request.fresh_hours:
+            # A board that has not changed says so, and does not send all its jobs again.
+            version = version_file.read_text() if jobs is not None and version_file.exists() else None
+            data, version = client.get_json(request.url + request.secret, version)
+            if data is NOT_CHANGED and jobs is not None:
+                cache.touch()
+            else:
+                jobs = _read(request, data)
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                version_file.unlink(missing_ok=True)  # Never left beside jobs of another version.
+                cache.write_bytes(_JOBS.dump_json(jobs))
+                if version:
+                    version_file.write_text(version)
     except SourceError as error:
         return Collected(problems=[f"{request.label}: {error}"])
     return Collected(jobs=jobs, problems=[] if jobs or request.may_be_empty else [f"{request.label}: it has no jobs right now."])
@@ -134,10 +148,12 @@ def _file_name(label: str, url: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in f"3-{label}-{url.split('://')[1]}")[:180]
 
 
-def _read_cache(path: Path, max_hours: float) -> list[RawJob] | None:
+def _hours_old(path: Path) -> float:
+    return (time.time() - path.stat().st_mtime) / 3600
+
+
+def _read_cache(path: Path) -> list[RawJob] | None:
     try:
-        if time.time() - path.stat().st_mtime > max_hours * 3600:
-            return None
         return _JOBS.validate_json(path.read_bytes())
     except (OSError, ValidationError, json.JSONDecodeError):
         return None  # Missing or damaged. Ask the source again.

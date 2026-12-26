@@ -46,8 +46,12 @@ class Matches(Store):
         self._run("DELETE FROM matches WHERE url = ? AND job_id != ?", (match.url, match.job_id))
 
     def scored_with(self, inputs_id: str) -> set[str]:
-        """The IDs and links of jobs already scored with these same resumes and settings."""
-        rows = self._run("SELECT job_id, url FROM matches WHERE inputs_id = ?", (inputs_id,))
+        """The IDs and links of jobs already scored with these same resumes and settings.
+
+        Alert jobs saved before the date of the email was kept are read once more, to add it.
+        """
+        no_date = "partial AND posted_on IS NULL AND emailed_on IS NULL"
+        rows = self._run(f"SELECT job_id, url FROM matches WHERE inputs_id = ? AND NOT ({no_date})", (inputs_id,))
         return {key for row in rows for key in row if key}
 
     def forget(self, inputs_ids: set[str]) -> None:

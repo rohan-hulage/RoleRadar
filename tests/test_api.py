@@ -9,12 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from roleradar import workflow
-from roleradar.activity import Runner, RunLog
+from roleradar.activity import RunLog, Runner
 from roleradar.api import create_app
 from roleradar.apply import ApplyError, ChromeMissing, Outcome, PageDidNotOpen
 from roleradar.llm import LLMError, MockLLM
 from roleradar.mail.gmail import SCOPE
-from roleradar.models import RawJob, Run
+from roleradar.models import Question, RawJob, Run
 from roleradar.pay import PayReport
 from roleradar.schedule import is_due
 from roleradar.sources import Collected
@@ -114,6 +114,33 @@ def test_new_preferences_change_the_list_at_once_and_start_a_search(ready):
     assert (view["places"], view["only_places"]) == (["Hyderabad"], True)
 
 
+def test_the_newest_jobs_come_first(client, monkeypatch):
+    day = lambda ago: date.today() - timedelta(days=ago)  # noqa: E731
+    dates = {"Old": {"posted_on": day(9)}, "New": {"posted_on": day(0)}, "Alert": {"emailed_on": day(3)}, "Unknown": {}}
+    needs = {"Old": "Python and Django", "New": "FastAPI, Redis and Docker", "Alert": "PostgreSQL on AWS", "Unknown": "Git, Linux, Python"}
+    found = [
+        OTHER.model_copy(update={"company": name, "url": f"https://jobs.lever.co/{name}/1", "place": "Bengaluru", **when,
+                                 "text": f"{name} is hiring.\nTitle: Software Engineer\nRequirements:\n- {needs[name]}"})
+        for name, when in dates.items()
+    ]  # fmt: skip
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    view = client.get("/api/jobs").json()
+    assert [job["company"] for job in view["jobs"]] == ["New", "Alert", "Old", "Unknown"]
+    assert datetime.fromisoformat(view["next_search"]) - datetime.fromisoformat(view["last_search"]) == timedelta(hours=1)
+    settings = client.get("/api/settings").json()["settings"]
+    client.put("/api/settings", json=settings | {"search_every": "never"})
+    assert client.get("/api/jobs").json()["next_search"] is None
+
+
+def test_hourly_searches_without_news_do_not_fill_the_activity_page(ready):
+    first = search(ready)["run_id"]
+    quiet = [search(ready)["run_id"] for _ in range(3)]
+    searches = [run["run_id"] for run in ready.get("/api/runs").json() if run["kind"] == "search"]
+    assert first in searches and [run for run in quiet if run in searches] == quiet[-1:]
+
+
 def test_a_closed_job_is_not_listed(client, monkeypatch):
     closed = STRONG.model_copy(update={"closes_on": date.today() - timedelta(days=1)})
     monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=[closed, OTHER]))
@@ -179,8 +206,10 @@ def agent(monkeypatch):
     """Stand in for Chrome. `outcomes` maps a form's address to what happens there."""
 
     def run(kind):
-        def fill(address, answer, file, report, last):
-            agent.calls.append((kind, address, answer("Email"), file.read_bytes() == BACKEND))
+        def fill(address, answers, file, report, last):
+            agent.calls.append((kind, address, answers.get(Question(text="Email")), file.read_bytes() == BACKEND))
+            answers.prepare(agent.questions)
+            agent.answers = [answers.get(question) for question in agent.questions]
             outcome = agent.outcomes.get(address, Outcome(submitted=True, pressed_submit=True, note="Confirmed."))
             if kind == "alone" and getattr(outcome, "pressed_submit", False):
                 last()
@@ -190,7 +219,7 @@ def agent(monkeypatch):
 
         return fill
 
-    agent = SimpleNamespace(calls=[], outcomes={})
+    agent = SimpleNamespace(calls=[], outcomes={}, questions=[], answers=[])
     monkeypatch.setattr(workflow, "apply_alone", run("alone"))
     monkeypatch.setattr(workflow, "open_for_you", run("for you"))
     return agent
@@ -240,7 +269,7 @@ def test_answering_the_last_question_lets_the_agent_apply(ready, agent):
     agent.outcomes[FORM] = Outcome(note="The form asks 1 question.", questions=["Notice period?"])
     search(ready)
     apply_run(ready)
-    assert ready.get("/api/answers").json()["asked"] == ["Notice period?"]
+    assert ready.get("/api/answers").json()["asked"] == [{"question": "Notice period", "options": [], "jobs": 1}]
     agent.outcomes.clear()
     assert ready.put("/api/answers", json={"Notice period?": "30 days"}).json()["asked"] == []
     for _ in range(200):
@@ -383,6 +412,9 @@ NOW = datetime(2026, 12, 25, 9, tzinfo=UTC)
         ("day", 25, 25, True),
         ("day", 2, 30, False),  # It just failed, so it waits before trying again.
         ("day", 7, 30, True),
+        ("hour", 1, 1, True),
+        ("hour", 0.5, 0.5, False),
+        ("hour", 1, 30, True),  # After a failure it also waits only an hour.
         ("never", None, None, False),
     ],
 )
@@ -406,7 +438,7 @@ def test_due_work_starts_once(client):
 
 def test_settings_are_saved_and_bad_ones_refused(client):
     settings = client.get("/api/settings").json()["settings"]
-    assert (settings["search_every"], settings["updates_every"], settings["apply_alone"]) == ("day", "week", True)
+    assert (settings["search_every"], settings["updates_every"], settings["apply_alone"]) == ("hour", "week", True)
     settings["scoring"]["weights"] |= {"must_have_skills": 30, "title": 20}
     assert client.put("/api/settings", json=settings).status_code == 200
     settings["scoring"]["weights"]["title"] = 99

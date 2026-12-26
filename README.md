@@ -13,11 +13,14 @@ It is set up mainly for jobs in India, and remote jobs.
 ## What it does
 
 - **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
-- **Finds jobs every day** while the app is open, from official job APIs and job alert emails.
+- **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Job alert emails are
+  read once a week.
 - **Scores each job from 0 to 100** with fixed rules. You see the resume line behind each match, and what is missing.
   An LLM may read the job text, but it never sets the score.
 - **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.
-  Where it can, it opens the form with your details filled in, and you press Submit.
+  Where it can, it opens the form with your resume attached and your details filled in, and you press Submit.
+- **Answers form questions** from your resume and your saved answers. If you use Claude, it also answers questions that need
+  reading, and each answer must be backed by words from your details.
 - **Looks up salaries** on the web when a posting leaves them out, with a link to the source. This needs Claude.
 - **Tracks applications** by date and status. If you allow it, it reads the Gmail inbox of the address in your resume once
   a week, and updates the status from the emails you got.
@@ -58,7 +61,7 @@ Copy `.env.example` to `.env` for keys and settings, and never commit `.env`.
 
 | To get | Set up | Guide |
 |---|---|---|
-| Salaries looked up on the web | Claude Code with a paid Claude plan, or the Claude API | [CLAUDE_SETUP.md](docs/CLAUDE_SETUP.md) |
+| Salaries looked up on the web, and more form questions answered | Claude Code with a paid Claude plan, or the Claude API | [CLAUDE_SETUP.md](docs/CLAUDE_SETUP.md) |
 | Jobs read by Claude, for more accurate scores | The Claude API, which is billed by use | [CLAUDE_SETUP.md](docs/CLAUDE_SETUP.md) |
 | Jobs from Naukri, LinkedIn, Indeed, Cutshort and similar sites | Their job alert emails, and Gmail or `.eml` files | [EMAIL.md](docs/EMAIL.md) |
 | Application status from your emails | Gmail, read-only | [EMAIL.md](docs/EMAIL.md) |
@@ -80,7 +83,10 @@ Without Claude, jobs are read with simple rules, so scores are rougher.
 - Most jobs are left for you to send. When 46 companies' forms were opened on 25 December 2026, 44 had a bot check, and
   the agent never answers one.
 - It never signs in to job sites, asks for a job site password, or messages recruiters.
-- It answers a form only from your resume and answers you saved. It does not guess.
+- It answers a form only from your resume, settings and answers you saved. Agreements, salary, your right to work and
+  personal questions are yours to answer once, and are then reused.
+- Job alert emails do not say when a job was posted, so those jobs are sorted by the day the email came.
+- Claude's answers on forms have been tested only with made-up replies.
 - Adzuna has been tested only with made-up data. Reading email was tried on one real Gmail inbox. It uses fixed rules, so an
   email with unusual wording can be missed.
 - A salary found on the web is an estimate, often for a similar role.
@@ -93,7 +99,8 @@ login, so it accepts connections from your computer only. These things leave it:
 - **Job searches:** your job titles, country and level, to Himalayas and Adzuna only.
 - **Applications:** your resume, contact details and saved answers, to the company you apply to.
 - **Gmail, if you allow it:** requests to read your own inbox, to Google only.
-- **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. Never your resume.
+- **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. For form questions, also
+  the text of your resume and your saved answers, without your name, contact details or salary. You can turn that off.
 
 ## Development
 

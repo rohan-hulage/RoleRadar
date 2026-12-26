@@ -15,9 +15,25 @@ from roleradar import models
 from roleradar.evidence import match_resume
 from roleradar.experience import years_asked, years_needed
 from roleradar.grounding import check_job_details
-from roleradar.intake import MAX_TEXT, clean_url, expired_reason, job_id, role_key, shortlist, wrong_level
+from roleradar.intake import (
+    MAX_TEXT,
+    clean_url,
+    expired_reason,
+    job_id,
+    role_key,
+    shortlist,
+    wrong_level,
+)
 from roleradar.llm import LLM
-from roleradar.models import MATCH_VERSION, IntakeState, JobState, Match, Preferences, RawJob
+from roleradar.models import (
+    MATCH_VERSION,
+    RULES_VERSION,
+    IntakeState,
+    JobState,
+    Match,
+    Preferences,
+    RawJob,
+)
 from roleradar.pay import stated_pay
 from roleradar.safety import withhold_instructions
 from roleradar.scoring import recommend, score_job, skill_gaps
@@ -54,8 +70,8 @@ def inputs_id(state: JobState, llm_name: str) -> str:
     """Identifies the resumes and settings behind a score. Any change means scoring again."""
     # Your years of experience grow every month. That alone is no reason to read every job again.
     preferences = state["preferences"].model_dump(mode="json", exclude={"years"})
-    inputs = [preferences, *(item.model_dump(mode="json") for item in (state["scoring"], *state["resumes"]))]
-    text = json.dumps([MATCH_VERSION, llm_name, *inputs])
+    inputs = [preferences, *(item.model_dump(mode="json", exclude={"links"}) for item in (state["scoring"], *state["resumes"]))]
+    text = json.dumps([MATCH_VERSION, RULES_VERSION, llm_name, *inputs])
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
@@ -185,6 +201,7 @@ def match_from(state: JobState, scored_with: str, today: date) -> Match:
         years_needed=years_needed(title, asked),
         salary=stated_pay(details),
         posted_on=job.posted_on,
+        emailed_on=job.emailed_on,
         closes_on=job.closes_on,
     )
 

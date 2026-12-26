@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Protocol
 
-from roleradar.models import JobDetails, Match
+from roleradar.models import FormAnswer, JobDetails, Match, Question
 from roleradar.pay import PayReport
 
 
@@ -20,4 +20,10 @@ class LLM(Protocol):
 class PayFinder(Protocol):
     def find_pay(self, job: Match, today: date) -> PayReport:
         """Search the web for what this role pays at this company."""
+        ...
+
+
+class FormReader(Protocol):
+    def answer_form(self, facts: str, company: str, questions: list[Question]) -> list[FormAnswer]:
+        """Propose answers to the questions of an application form, from these facts only."""
         ...

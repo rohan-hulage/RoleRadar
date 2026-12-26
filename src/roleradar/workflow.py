@@ -9,16 +9,30 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel
 
-from roleradar.applicant import answer, details_from
-from roleradar.applications import NOT_CONFIRMED, Application, Applications, Attempt, EmailUpdate, new_id
-from roleradar.apply import ApplyError, ChromeMissing, Outcome, PageDidNotOpen, apply_alone, open_for_you
+from roleradar.applicant import Answers
+from roleradar.applications import (
+    NOT_CONFIRMED,
+    Application,
+    Applications,
+    Attempt,
+    EmailUpdate,
+    new_id,
+)
+from roleradar.apply import (
+    ApplyError,
+    ChromeMissing,
+    Outcome,
+    PageDidNotOpen,
+    apply_alone,
+    open_for_you,
+)
 from roleradar.config import ConfigError
 from roleradar.graph import build_intake_graph, build_job_graph, inputs_id, match_from
 from roleradar.intake import clean_url, job_id
 from roleradar.llm import LLM, LLMError, PayFinder
 from roleradar.mail import Gmail, read_update
 from roleradar.matches import Matches
-from roleradar.models import JobState, Match, Preferences, RawJob, Resume, SourcesConfig
+from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
 from roleradar.resume import ResumeError
 from roleradar.sources import Collected, collect_jobs
@@ -189,7 +203,7 @@ class Applicant:
     def __init__(self, applications: Applications, report: Report) -> None:
         self._applications, self._report = applications, report
 
-    def apply_alone(self, match: Match, address: str, resume: Resume, file: Path) -> Outcome:
+    def apply_alone(self, match: Match, address: str, answers: Answers, file: Path) -> Outcome:
         """The agent sends it, or leaves it to you with the reason. Never tried twice after pressing Submit."""
         attempt = self._begin(match)
 
@@ -197,7 +211,7 @@ class Applicant:
             self._applications.save_attempt(attempt.model_copy(update={"state": "pressed"}))
 
         try:
-            outcome = apply_alone(address, self._answers(resume), file, self._step(match), before_submit)
+            outcome = apply_alone(address, answers, file, self._step(match), before_submit)
         except (ChromeMissing, PageDidNotOpen):
             self._applications.forget_attempt(match.job_id)  # Nothing was sent, so it can be tried later.
             raise
@@ -209,14 +223,17 @@ class Applicant:
         self._finish(match, attempt, outcome, "agent")
         return outcome
 
-    def open_for_you(self, match: Match, address: str, resume: Resume, file: Path, stop: threading.Event) -> Outcome:
-        """Fill in the form in a window, for you to check and send."""
+    def open_for_you(self, match: Match, address: str, answers: Answers, file: Path, stop: threading.Event) -> Outcome:
+        """Fill in the form in a window, for you to check and send. What you type yourself is kept for the next form."""
         attempt = self._begin(match)
         try:
-            outcome = open_for_you(address, self._answers(resume), file, self._step(match), stop)
+            outcome = open_for_you(address, answers, file, self._step(match), stop)
         except ApplyError as error:
             outcome = Outcome(note=str(error))
         self._finish(match, attempt, outcome, "you")
+        if outcome.learned:
+            self._applications.save_answers(outcome.learned)
+            self._report("remember", f"Your answers are kept for the next form: {', '.join(outcome.learned)}.", match.title)
         return outcome
 
     def _begin(self, match: Match) -> Attempt:
@@ -234,12 +251,8 @@ class Applicant:
         if outcome.submitted:
             self._applications.forget_attempt(match.job_id)
         else:
-            left = {"state": "yours", "reason": outcome.note, "questions": outcome.questions}
+            left = {"state": "yours", "reason": outcome.note, "questions": outcome.questions, "options": outcome.options}
             self._applications.save_attempt(attempt.model_copy(update=left | {"has_bot_check": outcome.has_bot_check}))
-
-    def _answers(self, resume: Resume) -> Callable[[str], str | None]:
-        saved, details = self._applications.answers(), details_from(resume)
-        return lambda question: answer(question, saved, details)
 
     def _step(self, match: Match) -> Callable[[str, str], None]:
         return lambda step, detail: self._report(step, detail, match.title)

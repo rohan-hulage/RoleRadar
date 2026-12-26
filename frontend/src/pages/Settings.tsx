@@ -15,7 +15,7 @@ export function Settings() {
           {data.llm === "mock" && (
             <Notice>
               Scores are rough, because jobs are read with simple rules and not by Claude.{" "}
-              {!data.looks_up_pay && "The agent cannot look up salaries for new jobs until Claude Code is installed. "}
+              {!data.looks_up_pay && "The agent cannot look up salaries for new jobs, or ask Claude about form questions, until Claude Code is installed. "}
               See docs/CLAUDE_SETUP.md.
             </Notice>
           )}
@@ -86,6 +86,8 @@ function Resumes({ resumes, onChange }: { resumes: SettingsView["resumes"]; onCh
   );
 }
 
+const YES_OR_NO = /^(Do you|Agree to)\b/;
+
 /** What the agent types into forms: contact details from the resume, unless you change them, and saved answers. */
 function Details() {
   const { data, error: problem, reload } = useApi<AnswersView>("/answers");
@@ -93,17 +95,25 @@ function Details() {
   const { busy, error, run } = useAction();
   if (!data) return <ErrorNote>{problem}</ErrorNote>;
   const others = Object.keys(data.saved).filter((name) => !(name in data.details));
-  const box = (name: string) => (
-    <Field key={name} label={name}>
-      <input
-        value={changes[name] ?? data.saved[name] ?? data.details[name] ?? ""}
-        onChange={(e) => setChanges({ ...changes, [name]: e.target.value })}
-        className="field"
-      />
-    </Field>
-  );
+  const box = (name: string) => {
+    const value = changes[name] ?? data.saved[name] ?? data.details[name] ?? "";
+    const change = (e: { target: { value: string } }) => setChanges({ ...changes, [name]: e.target.value });
+    return (
+      <Field key={name} label={name}>
+        {YES_OR_NO.test(name) && ["", "Yes", "No"].includes(value) ? (
+          <select value={value} onChange={change} className="field">
+            <option value="">Not answered</option>
+            <option>Yes</option>
+            <option>No</option>
+          </select>
+        ) : (
+          <input value={value} onChange={change} className="field" />
+        )}
+      </Field>
+    );
+  };
   return (
-    <Section title="Your details for application forms" note="Read from your resume where it states them. Fill in the empty boxes, because many forms ask for them. The agent never guesses.">
+    <Section title="Your details for application forms" note="Read from your resume where it states them. Fill in the empty boxes, because many forms ask for them. The agent never guesses. It also keeps what you type yourself in a form it opened for you, once you have sent it.">
       <form
         className="space-y-5"
         onSubmit={(event) => {
@@ -180,9 +190,19 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
             checked={settings.apply_alone}
             onChange={(apply_alone) => change({ apply_alone })}
           />
-          <p className="mt-1 ml-6 max-w-prose text-sm text-muted">
+          <p className="mt-1 mb-4 ml-6 max-w-prose text-sm text-muted">
             Only if the form needs no account, has no bot check, and asks nothing the agent cannot answer. Further jobs at
             a company after 3 in 30 days are left to you.
+          </p>
+          <Check
+            label="Let Claude answer form questions that need reading"
+            checked={settings.ask_claude}
+            onChange={(ask_claude) => change({ ask_claude })}
+          />
+          <p className="mt-1 ml-6 max-w-prose text-sm text-muted">
+            Claude then gets the text of your resume and your saved answers, without your name, contact details or salary,
+            through your own Claude plan. Each answer must be backed by words from them. It may draft texts such as “Why do
+            you want this job?”, but only in forms that you check before you send them.
           </p>
         </div>
         <div className="mt-5 grid max-w-2xl gap-5 sm:grid-cols-3">
@@ -341,6 +361,7 @@ function Often({ label, value, onChange }: { label: string; value: Every; onChan
   return (
     <Field label={label}>
       <select value={value} onChange={(e) => onChange(e.target.value as Every)} className="field w-auto">
+        <option value="hour">Every hour</option>
         <option value="day">Every day</option>
         <option value="week">Every week</option>
         <option value="never">Only when I ask</option>

@@ -39,6 +39,14 @@ def test_linkedin_alert_gives_title_company_and_place():
     assert "recruiting" not in jobs[0].text and "Unsubscribe" not in jobs[-1].text
 
 
+@pytest.mark.parametrize(
+    ("header", "expected"), [("Date: Thu, 24 Dec 2026 09:30:00 +0530\n", "2026-12-24"), ("Date: soon\n", "None"), ("", "None")]
+)
+def test_an_alert_job_keeps_the_day_the_email_came(header, expected):
+    [job] = read_alert(header.encode() + alert(f'<a href="{LINK}">Python Developer</a>'))
+    assert (str(job.emailed_on), job.posted_on) == (expected, None)  # It was posted some time before that.
+
+
 def test_naukri_alert_keeps_experience_pay_and_skills():
     first, second = read_alert(NAUKRI)
     assert (first.title, first.company, first.place) == ("Backend Engineer", "Fernlight Systems", "Bengaluru")

@@ -28,6 +28,7 @@ class RawJob(BaseModel):
     company: str | None = None
     place: str | None = None
     posted_on: date | None = None
+    emailed_on: date | None = None  # When a job alert came, because alerts do not say when a job was posted.
     closes_on: date | None = None
     # True for a job alert, which has no full description.
     partial: bool = False
@@ -44,6 +45,7 @@ class Resume(BaseModel):
 
     name: str
     lines: list[str]
+    links: list[str] = []  # Addresses behind words, such as "LinkedIn".
 
 
 class Preferences(BaseModel):
@@ -72,7 +74,6 @@ class Preferences(BaseModel):
 
 class SourcesConfig(BaseModel):
     jobs_per_search: int = Field(default=100, ge=1, le=300)
-    cache_hours: float = Field(default=6, ge=1)
     arbeitnow: bool = False
     remoteok: bool = False
     himalayas: bool = False
@@ -183,6 +184,7 @@ class Recommendation(BaseModel):
 
 # ---------- Results ----------
 
+RULES_VERSION = 2  # Raised when skills are recognised in a new way. Jobs stay listed until a search has scored them again.
 MATCH_VERSION = 3  # Raised when a match holds new facts, so that every job is read again.
 
 
@@ -208,8 +210,35 @@ class Match(BaseModel):
     years_needed: float | None = None
     salary: str | None = None  # Only if the posting states it.
     posted_on: date | None = None
+    emailed_on: date | None = None  # For a job alert: the day it came. The posting date is not given.
     closes_on: date | None = None
     version: int = MATCH_VERSION
+
+
+# ---------- Application forms ----------
+
+
+class Question(BaseModel):
+    """One question on a form. The words are untrusted data."""
+
+    text: str
+    options: list[str] = []  # What can be chosen. Empty if anything can be typed, or the choices are not known.
+    # long: room for several sentences. tick: one box to tick, which often means that you agree to something.
+    kind: Literal["text", "long", "choice", "tick"] = "text"
+    required: bool = True
+
+
+class FormAnswer(BaseModel):
+    """What Claude proposes for one question. It is used only after code has checked it."""
+
+    number: int = Field(description="The number of the question.")
+    answer: str | None = Field(default=None, description="Null if the facts do not settle it.")
+    quote: str = Field(default="", description="The words of the facts that show it, copied exactly.")
+    draft: bool = Field(default=False, description="True if the question asks for the candidate's own words.")
+
+
+class FormAnswers(BaseModel):
+    answers: list[FormAnswer] = []
 
 
 # ---------- Activity ----------

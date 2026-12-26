@@ -1,6 +1,8 @@
 """Job collection against fake servers. No network."""
 
 import html
+import os
+import time
 
 import httpx2
 import pytest
@@ -177,6 +179,42 @@ def test_a_short_outage_is_retried_with_growing_waits(collect, server):
     server.replies["remoteok.com"] = [httpx2.Response(500), busy, good]
     assert len(collect(SourcesConfig(remoteok=True)).jobs) == 1
     assert server.waits == [1, 7]
+
+
+def make_older(cache, hours):
+    for file in cache.glob("*.json"):
+        os.utime(file, (time.time() - hours * 3600,) * 2)
+
+
+def test_an_hourly_check_asks_only_for_what_changed(ask, server, tmp_path):
+    board, config = "boards-api.greenhouse.io", SourcesConfig(greenhouse={"Tarn": "tarn"})
+    server.replies[board] = httpx2.Response(200, json=REPLIES[board], headers={"ETag": '"v1"'})
+    first = ask(config).jobs
+    assert ask(config).jobs == first and len(server.requests) == 1  # Asked a moment ago.
+    make_older(tmp_path / "cache", hours=1)
+    server.replies[board] = httpx2.Response(304)
+    result = ask(config)
+    assert (result.jobs, result.problems) == (first, [])
+    assert server.requests[-1].headers["If-None-Match"] == '"v1"' and len(server.requests) == 2
+    assert ask(config).jobs == first and len(server.requests) == 2  # "Not changed" counts as an answer.
+    make_older(tmp_path / "cache", hours=1)
+    server.replies[board] = httpx2.Response(200, json={"jobs": REPLIES[board]["jobs"] * 2})
+    assert len(ask(config).jobs) == 2
+    make_older(tmp_path / "cache", hours=1)
+    ask(config)
+    assert "If-None-Match" not in server.requests[-1].headers  # The last reply had no version.
+
+
+def test_adzuna_is_asked_less_often_because_its_key_is_limited(ask, server, monkeypatch, tmp_path):
+    monkeypatch.setenv("ROLERADAR_ADZUNA_APP_ID", "my-id")
+    monkeypatch.setenv("ROLERADAR_ADZUNA_KEY", "my-key")
+    server.replies["api.adzuna.com"] = httpx2.Response(200, json={"results": [ADZUNA_JOB]})
+    ask(SourcesConfig())
+    once = len(server.requests)  # One for each job title.
+    for hours, asked in ((3, once), (7, 2 * once)):
+        make_older(tmp_path / "cache", hours)
+        ask(SourcesConfig())
+        assert len(server.requests) == asked
 
 
 def test_requests_to_one_host_are_spaced_out(collect, server):

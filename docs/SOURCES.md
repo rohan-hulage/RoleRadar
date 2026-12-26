@@ -12,7 +12,7 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | [Adzuna](https://developer.adzuna.com/docs/terms_of_service) | Personal job search is allowed with a free key. Full descriptions need a licence, and its label must be shown | Official API, off until you add your key. Only its short extract is used, so its jobs have no score |
 | [Arbeitnow](https://www.arbeitnow.com/terms) | Free public API with no key. Link back to Arbeitnow. Commercial use needs an agreement | Official API, link always shown, personal use only |
 | [Remote OK](https://remoteok.com/legal) | API use needs a link back and a mention of Remote OK as the source. No logo use | Official API, source and link always shown |
-| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Official public API. Reading jobs needs no key. **Written for a company's own site: it neither grants nor forbids other uses** | Personal use, one request per company per search. On by default for companies hiring in India |
+| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Official public API. Reading jobs needs no key. **Written for a company's own site: it neither grants nor forbids other uses** | Personal use, one request per company per search, and a board that has not changed is not downloaded again. On by default for companies hiring in India |
 | [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Same position as Greenhouse | Same as Greenhouse |
 
 ## Not used
@@ -59,7 +59,7 @@ Greenhouse, Lever and Ashby forms are public and need no account. Their terms on
 
 On 25 December 2026 one form was opened at each of 46 companies, without typing or sending anything. **44 had a bot
 check.** The other two, Coinbase and Stripe, ask many questions of their own. So for now nearly every job is left for
-you, with the form filled in.
+you, with your resume attached and the form filled in as far as your details go.
 
 ## Salaries
 
@@ -69,8 +69,10 @@ company, role, place and experience, and nothing about you.
 ## Rules in the code
 
 - Only official JSON APIs at fixed addresses. No web pages are scraped.
-- One request per source per run, at least 1 second apart for the same host, and
-  results are reused for `cache_hours`.
+- One request per source per run, at least 1 second apart for the same host. No source is asked again within 45 minutes, and
+  Adzuna, whose free key has a daily limit, within 6 hours.
+- Greenhouse, Lever and Ashby are asked only for what changed: a board without changes answers with an empty reply.
+  Himalayas says its replies are up to an hour old or more, so asking more than hourly would gain nothing.
 - Requests contain no name, email or resume. Himalayas and Adzuna are sent job titles, the country India if you are
   there, and a level such as "Mid-level". No other source is sent anything about you.
 - Remote OK adds a line to each job that contains your own IP address in encoded

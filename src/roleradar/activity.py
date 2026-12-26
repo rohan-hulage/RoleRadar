@@ -35,7 +35,13 @@ class RunLog(Store):
         self._run("INSERT INTO run_events VALUES (?, ?, ?, ?, ?)", (run_id, *row.values()))
 
     def recent(self, limit: int = 20) -> list[Run]:
-        rows = self._run("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
+        """Latest first. Of the hourly searches that found nothing, only the last one is worth showing."""
+        found_nothing = "kind = 'search' AND status = 'done' AND summary LIKE 'Looked at % jobs and added 0 for you.%'"
+        rows = self._run(
+            f"SELECT * FROM runs WHERE NOT ({found_nothing})"
+            f" OR started_at = (SELECT max(started_at) FROM runs WHERE {found_nothing}) ORDER BY started_at DESC LIMIT ?",
+            (limit,),
+        )
         return [Run(**dict(zip(self._COLUMNS, row, strict=True))) for row in rows]
 
     def get(self, run_id: str) -> Run | None:

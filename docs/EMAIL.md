@@ -22,7 +22,7 @@ The agent asks on the Jobs and Applied pages: **May the agent check your email o
 Only the inbox you were asked about is read. If you choose another account on Google's page, the permission is given
 back and no email is read. To use another address, change **Email** under **Your details** in Settings.
 
-After that the inbox is opened once a week while the app is open, or when you press **Check now**. The daily job search
+After that the inbox is opened once a week while the app is open, or when you press **Check now**. The hourly job search
 never opens it. A check missed while the app was closed runs when you open it. If a check fails, it is tried again
 after 6 hours.
 

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type Run } from "./api";
 
-/** Load data from the API. With `pollWhile`, keep refreshing every second while it returns true. */
-export function useApi<T>(path: string | null, pollWhile?: (data: T) => boolean) {
+/** Load data from the API. With `pollWhile`, refresh every second while it returns true. With `every`, also refresh after so many seconds. */
+export function useApi<T>(path: string | null, pollWhile?: (data: T) => boolean, every = 0) {
   const [state, setState] = useState<{ path: string | null; data?: T; error?: string }>({ path });
   const [version, setVersion] = useState(0);
   const keepPolling = useRef(pollWhile);
@@ -18,9 +18,13 @@ export function useApi<T>(path: string | null, pollWhile?: (data: T) => boolean)
         const data = await api<T>("GET", path);
         if (stopped) return;
         setState({ path, data });
-        if (keepPolling.current?.(data)) timer = window.setTimeout(load, 1000);
+        const wait = keepPolling.current?.(data) ? 1 : every;
+        if (wait) timer = window.setTimeout(load, wait * 1000);
       } catch (error) {
-        if (!stopped) setState({ path, error: (error as Error).message });
+        if (stopped) return;
+        // A failed refresh keeps what is already on the page.
+        setState((old) => ({ path, data: old.path === path ? old.data : undefined, error: (error as Error).message }));
+        if (every) timer = window.setTimeout(load, every * 1000);
       }
     };
     load();
@@ -28,7 +32,7 @@ export function useApi<T>(path: string | null, pollWhile?: (data: T) => boolean)
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [path, version]);
+  }, [path, version, every]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   // Never show one job's data under another job's address.

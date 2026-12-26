@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from roleradar.models import FormAnswer
 from roleradar.scoring import words
 from roleradar.storage import Store
 
@@ -46,6 +47,7 @@ class Attempt(BaseModel):
     state: Literal["trying", "pressed", "yours"]
     reason: str = ""
     questions: list[str] = []  # Required, and not answered by your resume or saved answers.
+    options: dict[str, list[str]] = {}  # The choices of those questions that have some.
     has_bot_check: bool = False
     tried_on: date
 
@@ -65,6 +67,7 @@ class Applications(Store):
     CREATE TABLE IF NOT EXISTS applications (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS hidden (key TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS answers (question TEXT PRIMARY KEY, answer TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS thoughts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS seen_emails (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS attempts (job_id TEXT PRIMARY KEY, value TEXT NOT NULL);
     """
@@ -130,6 +133,19 @@ class Applications(Store):
             self._run("DELETE FROM answers WHERE question = ?", (question,))
             if answer.strip():
                 self._run("INSERT INTO answers VALUES (?, ?)", (question, answer.strip()))
+
+    # ----- Claude's checked answers, kept so that each question is thought about once -----
+
+    def thought(self, key: str) -> FormAnswer | None:
+        rows = self._run("SELECT value FROM thoughts WHERE key = ?", (key,))
+        return FormAnswer.model_validate_json(rows[0][0]) if rows else None
+
+    def remember_thought(self, key: str, answer: FormAnswer) -> None:
+        self._run("INSERT OR REPLACE INTO thoughts VALUES (?, ?)", (key, answer.model_dump_json()))
+
+    def forget_thoughts(self) -> None:
+        """They quote the resume, so they go when it is removed."""
+        self._run("DELETE FROM thoughts")
 
     # ----- Updates from email -----
 

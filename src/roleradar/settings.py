@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from roleradar.config import load_preferences, load_scoring, load_sources
 from roleradar.models import JobState, Preferences, Resume, ScoringConfig, SourcesConfig
 from roleradar.profile import with_resume
+from roleradar.resume import load_resume
 from roleradar.storage import Store
 
 
@@ -16,11 +17,12 @@ class AppSettings(BaseModel):
     preferences: Preferences
     scoring: ScoringConfig
     sources: SourcesConfig
-    search_every: Literal["day", "week", "never"] = "day"
+    search_every: Literal["hour", "day", "week", "never"] = "hour"
     updates_every: Literal["week", "never"] = "week"  # Your email is never opened more often, unless you ask.
     ask_for_email: bool = True  # False after you answer "Not now" or disconnect.
     # The agent applies by itself where a form needs no account and nothing else from you.
     apply_alone: bool = True
+    ask_claude: bool = True  # Questions on forms that no rule answers. Claude then reads your resume.
     apply_min_score: float = Field(default=60, ge=0, le=100)
     applications_per_day: int = Field(default=50, ge=1, le=200)
     pay_lookups: int = Field(default=40, ge=0, le=100)  # Web searches for salaries, per job search.
@@ -61,7 +63,15 @@ class SettingsStore(Store):
         self._run("INSERT OR REPLACE INTO settings VALUES (1, ?)", (settings.model_dump_json(),))
 
     def resumes(self) -> list[Resume]:
-        return [Resume.model_validate_json(value) for (value,) in self._run("SELECT value FROM resumes ORDER BY name")]
+        saved = [Resume.model_validate_json(value) for (value,) in self._run("SELECT value FROM resumes ORDER BY name")]
+        return [resume if "links" in resume.model_fields_set else self._add_links(resume) for resume in saved]
+
+    def _add_links(self, resume: Resume) -> Resume:
+        """For a resume that was saved before its links were read."""
+        file = self.resume_file(resume.name)
+        resume = resume.model_copy(update={"links": load_resume(file).links if file else []})
+        self._run("UPDATE resumes SET value = ? WHERE name = ?", (resume.model_dump_json(), resume.name))
+        return resume
 
     def resume_file(self, name: str) -> Path | None:
         path = self._files / Path(name).name

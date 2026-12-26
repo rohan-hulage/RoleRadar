@@ -7,7 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from roleradar import apply as agent
-from roleradar.applicant import answer, details_from
+from roleradar.applicant import Answers, Known, details_from
 from roleradar.apply import ApplyError, apply_alone, form_address, open_for_you
 from roleradar.resume import load_resume
 from tests.conftest import ROOT
@@ -36,20 +36,23 @@ def apply(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "LOOK_FOR_FORM_SECONDS", 1)
     monkeypatch.setattr(agent, "LOOK_FOR_BOT_CHECK_SECONDS", 1)
     monkeypatch.setattr(agent, "WAIT_AFTER_SUBMIT_SECONDS", 1.5)
+    monkeypatch.setattr(agent, "ATTACH_WAITS", (0, 0.2, 0.2))
+    monkeypatch.setattr(agent, "SEE_RESUME_SECONDS", 1)
     handler = partial(SimpleHTTPRequestHandler, directory=tmp_path)
     handler.func.log_message = lambda *_: None
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    details, steps = details_from(load_resume(RESUME)), []
+    resume, steps = load_resume(RESUME), []
 
-    def run(extra="", saved=None, page=None, for_you=False):
+    def run(extra="", saved=None, page=None, for_you=False, think=None, wait=1.5):
         steps.clear()
         (tmp_path / "form.html").write_text(page or FORM.replace("EXTRA", extra), encoding="utf-8")
         address = f"http://127.0.0.1:{server.server_port}/form.html"
         try:
-            shared = address, lambda q: answer(q, saved or {}, details), RESUME, lambda *step: steps.append(step)
+            answers = Answers(Known(resume=resume, saved=saved or {}, company="Acme"), think)
+            shared = address, answers, RESUME, lambda *step: steps.append(step)
             if for_you:
-                return open_for_you(*shared, threading.Event(), hidden=True, wait_seconds=1.5)
+                return open_for_you(*shared, threading.Event(), hidden=True, wait_seconds=wait)
             return apply_alone(*shared, lambda: steps.append(("before submit", "")))
         except ApplyError as error:
             if "Google Chrome could not" in str(error):
@@ -72,7 +75,8 @@ def test_a_simple_form_is_filled_in_and_sent(apply):
 def test_a_form_opened_for_you_is_filled_in_and_left_to_you(apply):
     outcome = apply(NOTICE, for_you=True)
     assert not outcome.submitted and "Full name" in outcome.filled and outcome.questions == ["Notice period?"]
-    assert apply.steps[-1] == ("wait for you", "In the Chrome window, answer what is left (1), then press Submit.")
+    assert apply.steps[-1][1] == "In the Chrome window, answer what is left (1), check the answers, then press Submit."
+    assert outcome.options == {"Notice period?": ["30 days", "60 days"]}
 
 
 def test_a_site_that_confirms_nothing_is_reported_as_unsure(apply):
@@ -124,9 +128,103 @@ document.body.append(s) }, 600)</script>"""
     "check", ['<div class="h-captcha"></div>', '<iframe src="/recaptcha/api2/anchor"></iframe>', LATE]
 )
 def test_a_form_with_a_bot_check_is_left_untouched(apply, check):
-    outcome = apply(check)
+    outcome = apply(check + NOTICE)
     assert (outcome.submitted, outcome.has_bot_check, outcome.filled) == (False, True, {})
     assert [step for step, _ in apply.steps] == ["open form"]
+    assert outcome.questions == ["Notice period?"]  # So that you can answer it before you open the form.
+
+
+# ---------- Attaching the resume ----------
+
+# As on Greenhouse: the real box is hidden, and a script that starts late shows the file it was given.
+UPLOAD = """<div role="group" aria-labelledby="r"><div id="r">Resume/CV *</div><button type="button">Attach</button>
+<label style="position:absolute;opacity:0" for="resume">Attach</label>
+<input type="file" id="resume" style="position:absolute;opacity:0;width:1px"><p id="shown"></p></div>
+<script>setTimeout(() => { resume.onchange = () => { shown.innerText = SHOWN } }, DELAY)</script>"""
+PLAIN_UPLOAD = '<label>Resume/CV * <input type="file" name="resume" required></label>'
+
+
+def upload_page(shown="resume.files[0].name.toUpperCase()", delay=1300):
+    return FORM.replace("EXTRA", "").replace(PLAIN_UPLOAD, UPLOAD.replace("SHOWN", shown).replace("DELAY", str(delay)))
+
+
+def test_the_resume_is_attached_again_if_the_page_dropped_it(apply):
+    outcome = apply(page=upload_page())
+    assert outcome.submitted and outcome.filled["Resume"] == RESUME.name
+
+
+def test_a_resume_that_the_page_does_not_show_is_never_called_attached(apply):
+    page = upload_page(shown="'Upload failed'")
+    outcome = apply(page=page)
+    assert (outcome.submitted, outcome.filled) == (False, {}) and "attach it yourself" in outcome.note
+    outcome = apply(page=page, for_you=True)
+    assert "attach it yourself" in dict(apply.steps)["attach resume"]
+    assert outcome.filled == {"Full name": "Maya Fernandes", "Email": "maya@example.com"}  # The rest is still done.
+    assert outcome.questions == ["Resume/CV"]
+
+
+# ---------- Understanding questions ----------
+
+
+def test_questions_in_other_words_are_answered_from_your_details(apply):
+    more = """<label>In what city and state is your primary residence? (e.g. San Jose, CA) * <input name="a" required></label>
+      <label>Current Title * <input name="b" required></label>
+      <div><div>Have you previously worked for Acme? *</div><select name="c" required><option value="">Select...</option>
+      <option>Yes, I have worked for Acme</option><option>No, I have never worked for Acme</option></select></div>"""
+    outcome = apply(more)
+    assert outcome.submitted and list(outcome.filled.values())[3:] == [
+        "Bengaluru, Karnataka", "Senior Software Engineer", "No, I have never worked for Acme"
+    ]  # fmt: skip
+
+
+def test_claude_is_asked_only_about_what_no_rule_answers(apply):
+    asked = []
+
+    def think(questions):
+        asked.extend(q.text for q in questions)
+        return {"Which payment systems have you built?": "Payment APIs"}
+
+    extra = NOTICE + '<label>Which payment systems have you built? * <input name="p" required></label>'
+    outcome = apply(extra, think=think)
+    assert asked == ["Notice period?", "Which payment systems have you built?"]
+    assert (outcome.submitted, outcome.questions) == (False, ["Notice period?"])
+
+
+def test_a_box_that_asks_you_to_agree_says_to_what(apply):
+    box = """<fieldset><legend>Privacy Policy *</legend>
+      <label><input type="checkbox" name="ok" required>I Agree</label></fieldset>"""
+    assert apply(box).questions == ["Privacy Policy: I Agree"]
+    assert apply(box, saved={"Agree to the privacy policy and terms that a form requires": "Yes"}).submitted
+
+
+def test_a_list_drawn_by_a_script_is_read_and_its_choice_recognised(apply):
+    drawn = """<div><label for="s">Do you need a visa to work here?*</label><div class="shell"><div id="v"></div>
+      <input id="s" role="combobox" aria-required="true" onclick="l.innerHTML = '<div role=option>Yes</div><div role=option>No</div>'"
+       onkeydown="l.innerHTML = ''"><div id="l" onclick="v.className = 'x__single-value'; v.innerText = event.target.innerText;
+       this.innerHTML = ''"></div></div></div>"""
+    outcome = apply(drawn)
+    assert (outcome.questions, outcome.options) == (["Do you need a visa to work here?"], {"Do you need a visa to work here?": ["Yes", "No"]})
+    assert apply(drawn, saved={"Do you need a visa to work here?": "No"}).submitted
+
+
+def test_dates_say_what_they_are_of_and_a_school_is_searched_by_typing(apply):
+    lists = """<div class="shell"><label for="school">School *</label><input id="school" role="combobox" aria-required="true"
+      oninput="s.innerHTML = this.value ? '<div role=option>Hillview College</div><div role=option>Hillview Institute</div>' : ''">
+      <div id="s" onclick="school.value = event.target.innerText; this.innerHTML = ''"></div></div>"""
+    years = '<label>Start date year * <input name="{0}1" required></label><label>End date year * <input name="{0}2" required></label>'
+    outcome = apply(lists + years.format("e") + '<label>Company name <input name="c"></label>' + years.format("j"))
+    assert outcome.questions == ["Job: Start date year", "Job: End date year"]
+    outcome = apply(lists + years.format("e"))
+    assert outcome.submitted and list(outcome.filled.values())[3:] == ["Hillview Institute", "2014", "2018"]
+
+
+def test_what_you_type_yourself_is_kept_for_the_next_form(apply):
+    # Some time after the agent has typed the email, "you" choose an answer and send the form.
+    typed = NOTICE + """<script>document.querySelector("[name=email]").oninput = () => setTimeout(() => {
+      document.querySelector("[name=n][value='2']").click();
+      setTimeout(() => document.querySelector("form").requestSubmit(), 900) }, 2500)</script>"""
+    outcome = apply(typed, for_you=True, wait=6)
+    assert (outcome.submitted, outcome.learned) == (True, {"Notice period?": "60 days"})
 
 
 @pytest.mark.parametrize(
@@ -144,25 +242,14 @@ def test_pages_without_an_open_form_are_explained(apply, page, message):
 # ---------- Answers and addresses ----------
 
 
-def test_contact_details_come_from_the_resume():
+def test_details_come_from_the_resume():
     details = details_from(load_resume(RESUME))
     assert details == {"Full name": "Maya Fernandes", "First name": "Maya", "Last name": "Fernandes",
-                       "Email": "maya@example.com", "City": "Bengaluru", "Country": "India",
-                       "Total years of experience": "8"}  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    ("question", "expected"),
-    [
-        ("E-mail address *", "maya@example.com"), ("Name", "Maya Fernandes"), ("Company name", None),
-        ("Phone", None), ("Do you live in the city?", None), ("Country", "India"), ("notice   PERIOD", "30 days"),
-        ("Why this company?", None), ("Name of your manager", None), ("Preferred First Name", "Maya"),
-        ("What is your total years of work experience?", "8"), ("How many years of Java experience do you have?", None),
-        ("Current CTC (In Lakhs - INR)", None),
-    ],
-)  # fmt: skip
-def test_only_known_questions_are_answered(question, expected):
-    assert answer(question, {"Notice period?": "30 days"}, details_from(load_resume(RESUME))) == expected
+                       "Email": "maya@example.com", "City": "Bengaluru", "Country": "India", "State": "Karnataka",
+                       "City and state": "Bengaluru, Karnataka", "Current title": "Senior Software Engineer",
+                       "Current company": "Lanternfish Payments", "Total years of experience": "8",
+                       "Highest education": "Bachelor's degree", "Degree": "B.Tech", "Field of study": "Computer Science",
+                       "School": "Hillview Institute", "Education start year": "2014", "Education end year": "2018"}  # fmt: skip
 
 
 @pytest.mark.parametrize(

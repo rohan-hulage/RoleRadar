@@ -9,7 +9,7 @@ import anthropic
 from pydantic import BaseModel
 
 from roleradar.llm.base import LLMError
-from roleradar.models import JobDetails, Match
+from roleradar.models import FormAnswer, FormAnswers, JobDetails, Match, Question
 from roleradar.pay import PayReport, Quote, plain_title, read_report
 
 _DATA_RULE = (
@@ -40,10 +40,22 @@ RANGE: <currency code> <lowest>-<highest> per year
 Write amounts in full digits, so 19 lakh is 1900000, and give one amount if the source gives one.
 If no source reports pay at this company, answer only: NOT FOUND"""
 
+FORM_PROMPT = f"""You help a candidate fill in a job application, using only the facts about them. {_DATA_RULE}
+
+Give one answer for each numbered question:
+- answer: short and direct, as the candidate would type it. If choices are listed, copy one choice exactly.
+- quote: the words of the facts that show the answer, copied word for word. Never leave this out, except for a draft.
+- draft: true only if the question asks for the candidate's own words, such as why they want this job. Then write two to
+  four plain sentences in the first person, using only the facts. Do not claim to know or use the company's products.
+
+Use null as the answer whenever the facts do not settle it. Never guess, and never state a skill, number, date or
+employer that is not in the facts. If a skill is not mentioned, the answer is null and not "No"."""
+
 MAX_WEB_SEARCHES = 3
 MAX_PAUSES = 3
+MAX_CHOICES = 40
 
-_OUR_TAGS = re.compile(r"<(?=[\s/]*(?:job_text|role)\b)", re.IGNORECASE)
+_OUR_TAGS = re.compile(r"<(?=[\s/]*(?:job_text|role|facts|form)\b)", re.IGNORECASE)
 
 
 def _data(tag: str, text: str) -> str:
@@ -62,6 +74,15 @@ def role_text(job: Match) -> str:
     return _data("role", "\n".join(f"{name}: {value}" for name, value in facts.items() if value))
 
 
+def form_text(facts: str, company: str, questions: list[Question]) -> str:
+    """The questions with their choices, and the facts that may be used."""
+    lines = [f"Company: {company}"]
+    for number, question in enumerate(questions, start=1):
+        lines.append(f"{number}. {question.text}")
+        lines += [f"   Choice: {option}" for option in question.options[:MAX_CHOICES]]
+    return f"{_data('facts', facts)}\n\n{_data('form', chr(10).join(lines))}"
+
+
 class ClaudeLLM:
     def __init__(self, model: str, client: anthropic.Anthropic | None = None) -> None:
         self.name = model
@@ -69,6 +90,9 @@ class ClaudeLLM:
 
     def extract_job(self, job_text: str) -> JobDetails:
         return self._ask(EXTRACT_PROMPT, _data("job_text", job_text), JobDetails)
+
+    def answer_form(self, facts: str, company: str, questions: list[Question]) -> list[FormAnswer]:
+        return self._ask(FORM_PROMPT, form_text(facts, company, questions), FormAnswers).answers
 
     def find_pay(self, job: Match, today: date) -> PayReport:
         messages: list[dict] = [{"role": "user", "content": role_text(job)}]

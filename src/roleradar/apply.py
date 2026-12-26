@@ -8,19 +8,29 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import parse_qs, quote, urlsplit
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Frame, Page, sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout
 from pydantic import BaseModel
+
+from roleradar.choices import plain
+from roleradar.models import Question
 
 WAIT_FOR_YOU_SECONDS = 20 * 60
 WAIT_AFTER_SUBMIT_SECONDS = 30
 LOOK_FOR_FORM_SECONDS = 10
 LOOK_FOR_BOT_CHECK_SECONDS = 5
+SETTLE_SECONDS = 8  # A page that is still starting drops what it is given, so it gets up to this long.
+ATTACH_WAITS = (0, 2, 4)  # Seconds before each try to attach the resume.
+SEE_RESUME_SECONDS = 6  # For the page to show that it took the file.
 READ_RESUME_SECONDS = 2.5  # Some sites read the resume and fill in fields themselves.
+READING_SECONDS = 15  # And say so while they do.
+_STILL_READING = re.compile(r"\b(?:analy[sz]ing|uploading|parsing|processing)\b[^\n]{0,20}(?:…|\.\.\.)", re.IGNORECASE)
 
 _CONFIRMED = re.compile(
     r"thank(?:s| you) for (?:applying|your application|submitting)"
@@ -40,6 +50,14 @@ _READ_FORM = r"""
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   // Some sites draw the star with styling, so it is not in the text.
   const starred = (box) => [...box.querySelectorAll("label, legend, span")].some((e) => /\brequired|_required/i.test(e.className) || /[*✱]/.test(getComputedStyle(e, "::after").content));
+  // Lists drawn by scripts show the choice beside the box and not in it.
+  const chosen = (el) => {
+    for (let box = el.parentElement; box && !all.some((o) => o !== el && shown(o) && box.contains(o)); box = box.parentElement) {
+      const picked = box.querySelector('[class*="single-value" i], [class*="singleValue"], [class*="multi-value" i], [class*="multiValue"]');
+      if (picked) return clean(picked.innerText);
+    }
+    return el.value;
+  };
   const skip = (el) => /captcha/i.test(el.name + el.id) || ["hidden", "submit", "button", "image", "reset", "search"].includes(el.type);
   const all = [...document.querySelectorAll("input, select, textarea")].filter((el) => !skip(el));
   const done = new Set(), fields = [];
@@ -66,6 +84,11 @@ _READ_FORM = r"""
       if (label) break;
       box = box.parentElement;
     }
+    // "I agree" alone does not say to what, and "Attach" does not say what.
+    const heading = el.type === "checkbox" && group.length === 1 ? el.closest("fieldset")?.querySelector("legend")
+      : el.type === "file" ? document.getElementById(el.closest("[role=group]")?.getAttribute("aria-labelledby")) : null;
+    const headed = clean(heading?.innerText);
+    if (headed && headed !== label) label = el.type === "file" ? headed : `${headed.replace(/\s*[*✱]\s*$/, "")}: ${label}`;
     const near = box ? box.innerText : "";
     const yesNo = el.type === "checkbox" && group.length === 1 && buttons.length === 2 && !shown(el);
     if (choice && !yesNo && !group.some((o) => shown(o) || (o.labels?.[0] && shown(o.labels[0])))) continue;
@@ -81,12 +104,18 @@ _READ_FORM = r"""
         : el.getAttribute("role") === "combobox" ? "combobox" : el.type === "file" ? "file" : el.type === "password" ? "password" : "text",
       required: el.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(label) || (box !== document.body && (/[*✱]/.test(near.split("\n").slice(0, 3).join(" ")) || starred(box))),
       options: el.tagName === "SELECT" || group.length > 1 ? names : [],
-      answered: choice ? group.some((o) => o.checked) : Boolean(el.value),
+      answered: choice ? group.some((o) => o.checked) : Boolean(chosen(el)),
+      value: choice ? names.filter((_, i) => group[i].checked).join(", ") : el.tagName === "SELECT" ? clean(el.selectedOptions[0]?.text)
+        : el.type === "file" || el.type === "password" ? "" : chosen(el),
+      long: el.tagName === "TEXTAREA",
     });
   }
   return fields;
 }
 """
+
+
+_NOTHING_CHOSEN = re.compile(r"\W*(?:please )?(?:select|choose)\b.*|\W+$", re.IGNORECASE)
 
 
 class ApplyError(Exception):
@@ -107,7 +136,15 @@ class Outcome(BaseModel):
     has_bot_check: bool = False
     note: str
     questions: list[str] = []
+    options: dict[str, list[str]] = {}  # The choices of those questions that have some.
     filled: dict[str, str] = {}
+    learned: dict[str, str] = {}  # What you filled in yourself, for the next form that asks the same.
+
+
+class Answerer(Protocol):
+    def prepare(self, questions: list[Question]) -> None: ...
+
+    def get(self, question: Question) -> str | None: ...
 
 
 class _Field(BaseModel):
@@ -118,6 +155,21 @@ class _Field(BaseModel):
     required: bool
     options: list[str]
     answered: bool
+    value: str
+    long: bool
+
+    @property
+    def key(self) -> str:
+        """Two questions of one form can have the same words."""
+        return f"{self.label}|{self.name}"
+
+    @property
+    def question(self) -> Question:
+        if self.kind == "checkbox":
+            return Question(text=self.label, kind="tick", required=self.required)
+        options = ["Yes", "No"] if self.kind == "yesno" else [name for name in self.options if name and not _NOTHING_CHOSEN.match(name)]
+        kind = "choice" if options else "long" if self.long else "text"
+        return Question(text=self.label, options=options, kind=kind, required=self.required)
 
 
 def form_address(url: str | None, boards: dict[str, str], company: str) -> str | None:
@@ -144,7 +196,7 @@ def form_address(url: str | None, boards: dict[str, str], company: str) -> str |
 
 def apply_alone(
     address: str,
-    answer: Callable[[str], str | None],
+    answers: Answerer,
     resume: Path,
     report: Callable[[str, str], None],
     before_submit: Callable[[], None],
@@ -155,23 +207,30 @@ def apply_alone(
     nothing is typed and your resume is not uploaded.
     """
     with _open(address, hidden=True) as page:
-        form, fields = _open_form(page)
+        form = _open_form(page)
+        fields = form.read()
         report("open form", f"Found {len(fields)} questions.")
-        if _bot_check_appears(page):
-            return Outcome(note="The form has a bot check, so only you can send it.", has_bot_check=True)
-        if questions := [_name(f) for f in fields if f.required and not _can_answer(f, answer)]:
-            return Outcome(note=_needs_answers(questions), questions=questions)
+        has_bot_check = _bot_check_appears(page)
+        answers.prepare([field.question for field in fields if field.required and _is_asked(field)])
+        left = [field for field in fields if field.required and not _can_answer(field, answers)]
+        # What is left is noted for a form with a bot check too, so that you can answer it before you open the form.
+        if has_bot_check:
+            return _for_you(_BOT_CHECK_NOTE, left, has_bot_check=True)
+        if left:
+            return _for_you(_needs_answers(left), left)
 
         already_said = _confirmations(page)
-        filled, fields = _fill_in(page, form, answer, resume)
+        if not form.attach(resume):
+            return Outcome(note=_NOT_ATTACHED)
+        filled = form.fill_in(answers)
         report("fill in form", f"Filled in: {', '.join(filled)}.")
-        if questions := [_name(f) for f in fields if f.required and not _is_done(f, filled)]:
-            return Outcome(note=_needs_answers(questions), questions=questions)
+        if left := [field for field in form.read() if field.required and not form.is_done(field)]:
+            return _for_you(_needs_answers(left), left)
         if _has_bot_check(page):  # Some only load once you start typing.
-            return Outcome(note="The form has a bot check, so only you can send it.", has_bot_check=True)
+            return Outcome(note=_BOT_CHECK_NOTE, has_bot_check=True)
 
         before_submit()
-        form.locator("button:visible, input[type=submit]:visible").filter(has_text=_SUBMIT_TEXT).last.click()
+        form.frame.locator("button:visible, input[type=submit]:visible").filter(has_text=_SUBMIT_TEXT).last.click()
         report("submit", "Pressed Submit.")
         sent = _wait_for_confirmation(page, already_said, threading.Event(), WAIT_AFTER_SUBMIT_SECONDS)
         return Outcome(submitted=sent, pressed_submit=True, note="The site confirmed it." if sent else "", filled=filled)
@@ -179,7 +238,7 @@ def apply_alone(
 
 def open_for_you(
     address: str,
-    answer: Callable[[str], str | None],
+    answers: Answerer,
     resume: Path,
     report: Callable[[str, str], None],
     stop: threading.Event,
@@ -188,17 +247,35 @@ def open_for_you(
 ) -> Outcome:
     """Fill in what is known in a window you can see, then wait for you to finish the form and press Submit."""
     with _open(address, hidden) as page:
-        form, fields = _open_form(page)
-        report("open form", f"Found {len(fields)} questions.")
+        form = _open_form(page)
         already_said = _confirmations(page)
-        filled, fields = _fill_in(page, form, answer, resume)
+        fields = form.read()
+        report("open form", f"Found {len(fields)} questions.")
+        if form.attach(resume):
+            report("attach resume", f"The form shows {resume.name}.")
+        else:
+            report("attach resume", _NOT_ATTACHED)
+        form.fill_in(answers)  # What is known at once, so that you see progress.
+        answers.prepare([field.question for field in form.read() if _is_asked(field) and not form.is_done(field)])
+        filled = form.fill_in(answers, replace=False)
         report("fill in form", f"Filled in: {', '.join(filled) or 'nothing'}.")
-        questions = [_name(f) for f in fields if f.required and not _is_done(f, filled)]
-        left = f"answer what is left ({len(questions)}), then " if questions else ""
-        report("wait for you", f"In the Chrome window, {left}press Submit.")
-        sent = _wait_for_confirmation(page, already_said, stop, wait_seconds)
-        note = "The agent filled in the form and you sent it." if sent else "You opened the form, but it was not sent."
-        return Outcome(submitted=sent, note=note, filled=filled, questions=[] if sent else questions)
+        left = [field for field in form.read() if field.required and not form.is_done(field)]
+        todo = f"answer what is left ({len(left)}), check the answers, then" if left else "check the answers, then"
+        report("wait for you", f"In the Chrome window, {todo} press Submit.")
+
+        before, yours = {field.key: field.value for field in form.look()}, {}
+
+        def watch() -> None:
+            for field in form.look():
+                changed = field.value and field.value != before.get(field.key, "")
+                if changed and _is_asked(field) and field.kind not in ("checkbox", "yesno") and not field.long:
+                    yours[field.label] = field.value
+
+        sent = _wait_for_confirmation(page, already_said, stop, wait_seconds, watch)
+        if sent:
+            note = "The agent filled in the form and you sent it."
+            return Outcome(submitted=True, note=note, filled=filled, learned=yours)
+        return _for_you("You opened the form, but it was not sent.", left).model_copy(update={"filled": filled})
 
 
 @contextmanager
@@ -223,43 +300,129 @@ def _open(address: str, hidden: bool) -> Iterator[Page]:
             browser.close()
 
 
-def _open_form(page: Page) -> tuple[Frame, list[_Field]]:
-    form = _find_form(page)
-    if form is None:
+class _Form:
+    """The application form on a page, and what was put in it."""
+
+    def __init__(self, frame: Frame) -> None:
+        self.frame = frame
+        self.done: dict[str, str] = {}  # What the agent filled in, by question.
+        self.filled: dict[str, str] = {}
+        self._choices: dict[str, list[str]] = {}
+
+    def look(self) -> list[_Field]:
+        return _read(self.frame)
+
+    def read(self) -> list[_Field]:
+        """The questions, with the choices of lists that have to be opened to see them."""
+        fields = self.look()
+        for field in fields:
+            if field.kind == "combobox":
+                if field.key not in self._choices:
+                    # Lists of schools show only the first ones, so they are always searched by typing.
+                    searched = _SCHOOL_PART.match(field.label) and "school" in f"{field.label} {field.name}".lower()
+                    self._choices[field.key] = [] if searched else _open_list(self.frame, field)
+                field.options = self._choices[field.key]
+        return fields
+
+    def attach(self, resume: Path) -> bool:
+        """True once the page shows the file. A page that is still starting can drop it, so it is tried again."""
+        page, before = self.frame.page, _times_shown(self.frame, resume)
+        for wait in ATTACH_WAITS:
+            page.wait_for_timeout(wait * 1000)
+            upload = _resume_field(self.look())
+            if upload is None:
+                break
+            _control(self.frame, upload.id).set_input_files(resume)
+            for _ in range(int(SEE_RESUME_SECONDS * 2)):
+                page.wait_for_timeout(500)
+                if self._took(resume, before, upload.id):
+                    page.wait_for_timeout(READ_RESUME_SECONDS * 1000)
+                    for _ in range(READING_SECONDS):
+                        if not _STILL_READING.search(_words_on(self.frame)):
+                            break
+                        page.wait_for_timeout(1000)
+                    self.filled["Resume"] = resume.name
+                    return True
+        return False
+
+    def _took(self, resume: Path, before: int, upload: str) -> bool:
+        return _times_shown(self.frame, resume) > before or _holds_file(self.frame, upload)
+
+    def fill_in(self, answers: Answerer, replace: bool = True) -> dict[str, str]:
+        """Answers what it can. Twice, because an answer can bring up more questions, or be dropped by the page.
+
+        With `replace`, your own details also replace what the site read from the resume by itself.
+        """
+        for _ in range(2):
+            for field in self.read():
+                keep = self.is_done(field) and (field.key in self.done or not replace)
+                if keep or not _is_asked(field) or not (value := answers.get(field.question)):
+                    continue
+                if _fill(self.frame, field, value):
+                    self.done[field.key] = self.filled[field.label] = value
+        return self.filled
+
+    def is_done(self, field: _Field) -> bool:
+        if field.kind == "file":
+            return _resume_field([field]) is not None and "Resume" in self.filled
+        # Some lists and buttons do not show their choice in a way that can be read back.
+        unreadable = field.kind in ("combobox", "yesno", "checkbox")
+        return field.answered or (unreadable and field.key in self.done)
+
+
+_BOT_CHECK_NOTE = "The form has a bot check, so only you can send it."
+_NOT_ATTACHED = "The site did not take the resume file, so attach it yourself."
+
+
+def _open_form(page: Page) -> _Form:
+    frame = _find_form(page)
+    if frame is None:
         raise ApplyError("There is no application form on this page. The job may be closed, or it needs an account.")
-    fields = _read(form)
-    if any(field.kind == "password" for field in fields):
+    with suppress(BrowserTimeout):  # Some pages never go quiet.
+        page.wait_for_load_state("networkidle", timeout=SETTLE_SECONDS * 1000)
+    form = _Form(_find_form(page) or frame)
+    if any(field.kind == "password" for field in form.look()):
         raise ApplyError("This site needs an account. Sign in and apply there yourself.")
-    return form, fields
+    return form
 
 
-def _fill_in(page: Page, form: Frame, answer: Callable, resume: Path) -> tuple[dict[str, str], list[_Field]]:
-    """Returns what was filled in, and the form as it looks afterwards."""
-    filled, fields = {}, _read(form)
-    if upload := _resume_field(fields):
-        _control(form, upload.id).set_input_files(resume)
-        filled["Resume"] = resume.name
-        page.wait_for_timeout(READ_RESUME_SECONDS * 1000)
-        fields = _read(form)
-    for field in fields:
-        value = answer(field.label) if field.kind != "file" else None
-        if value and _fill(form, field, value):
-            filled[field.label] = value
-    return filled, _read(form)  # An answer can bring up more questions.
+def _times_shown(frame: Frame, file: Path) -> int:
+    return _words_on(frame).lower().count(file.name.lower())
+
+
+def _words_on(frame: Frame) -> str:
+    return frame.evaluate("() => document.body.innerText")
+
+
+def _holds_file(frame: Frame, name: str) -> bool:
+    """A plain file box shows its file itself. A hidden one belongs to a script, which has to show the file."""
+    seen = "(e) => e.files.length > 0 && e.getClientRects().length > 0 && e.offsetWidth > 20 && getComputedStyle(e).opacity !== '0'"
+    control = _control(frame, name)
+    return control.count() == 1 and bool(control.evaluate(seen))
+
+
+def _is_asked(field: _Field) -> bool:
+    return field.kind not in ("file", "password") and bool(field.label)
 
 
 def _name(field: _Field) -> str:
     return field.label or "A question without a name"
 
 
-def _can_answer(field: _Field, answer: Callable[[str], str | None]) -> bool:
+def _can_answer(field: _Field, answers: Answerer) -> bool:
     if field.kind == "file":
         return _resume_field([field]) is not None
-    return field.answered or answer(field.label) is not None
+    return field.answered or answers.get(field.question) is not None
 
 
-def _needs_answers(questions: list[str]) -> str:
-    return f"The form asks {len(questions)} question{'s' if len(questions) > 1 else ''} the agent cannot answer for you."
+def _for_you(note: str, left: list[_Field], has_bot_check: bool = False) -> Outcome:
+    options = {field.label: field.question.options for field in left if field.question.options}
+    questions = list(dict.fromkeys(map(_name, left)))
+    return Outcome(note=note, questions=questions, options=options, has_bot_check=has_bot_check)
+
+
+def _needs_answers(left: list[_Field]) -> str:
+    return f"The form asks {len(left)} question{'s' if len(left) > 1 else ''} the agent cannot answer for you."
 
 
 def _bot_check_appears(page: Page) -> bool:
@@ -285,9 +448,25 @@ def _find_form(page: Page) -> Frame | None:
     return None
 
 
+_SCHOOL_PART = re.compile(r"(?:school|university|college|degree|discipline|major|field of study)\b", re.IGNORECASE)
+_JOB_PART = re.compile(r"(?:company|employer|job title|title|role|position)\b", re.IGNORECASE)
+_ONLY_A_DATE = re.compile(r"(?:start|end) (?:date )?(?:month|year|date)", re.IGNORECASE)
+
+
+def _say_of_what(fields: list[_Field]) -> list[_Field]:
+    """ "Start date year" alone does not say of what. The questions just before it do."""
+    part = ""
+    for field in fields:
+        if _ONLY_A_DATE.fullmatch(field.label):
+            field.label = f"{part}: {field.label}" if part else field.label
+        else:
+            part = "Education" if _SCHOOL_PART.match(field.label) else "Job" if _JOB_PART.match(field.label) else ""
+    return fields
+
+
 def _read(frame: Frame) -> list[_Field]:
     try:
-        return [_Field(**field) for field in frame.evaluate(_READ_FORM)]
+        return _say_of_what([_Field(**field) for field in frame.evaluate(_READ_FORM)])
     except BrowserError:  # The frame was replaced while the page was loading.
         return []
 
@@ -313,7 +492,7 @@ def _fill(frame: Frame, field: _Field, value: str) -> bool:
             control.fill(value, timeout=3000)
             return True
         if field.kind == "combobox":
-            return _choose_from_list(frame, control, value)
+            return _choose_from_list(frame, control, value, field.options)
         if field.kind == "checkbox":
             if value.lower() == "yes":
                 control.check(timeout=3000, force=True)
@@ -336,26 +515,45 @@ def _fill(frame: Frame, field: _Field, value: str) -> bool:
         return False
 
 
-def _choose_from_list(frame: Frame, control, value: str) -> bool:
+def _open_list(frame: Frame, field: _Field) -> list[str]:
+    """The choices of a list drawn by a script. None are shown for one that is searched by typing."""
+    control = _control(frame, field.id)
+    try:
+        control.click(timeout=3000)
+        names: list[str] = []
+        for _ in range(6):  # Some lists are looked up online.
+            frame.page.wait_for_timeout(300)
+            names = [" ".join(name.split()) for name in frame.locator(_SHOWN_OPTIONS).all_inner_texts()]
+            if any(not _NO_OPTIONS.match(name) for name in names):
+                break
+        control.press("Escape", timeout=3000)
+    except BrowserError:
+        if frame.page.is_closed():
+            raise
+        return []
+    return [name for name in names if not _NO_OPTIONS.match(name)]
+
+
+def _choose_from_list(frame: Frame, control, value: str, known: list[str]) -> bool:
     control.click(timeout=3000)
-    control.fill(value, timeout=3000)
-    options = frame.locator('[role="option"]:visible')
+    if value not in known:
+        control.fill(value, timeout=3000)
+    options = frame.locator(_SHOWN_OPTIONS)
     for _ in range(12):  # Some lists are looked up online.
         frame.page.wait_for_timeout(250)
-        names = [name.strip().lower() for name in options.all_inner_texts()]
+        names = [" ".join(name.split()).lower() for name in options.all_inner_texts()]
         for i, name in enumerate(names):
-            if name == value.lower() or re.match(rf"{re.escape(value.lower())}\s*[,+(]", name):
+            if plain(name) == plain(value) or (value not in known and re.match(rf"{re.escape(value.lower())}\s*[,+(]", name)):
                 options.nth(i).click(timeout=3000)
                 return True
-    control.fill("", timeout=3000)
+    if value not in known:
+        control.fill("", timeout=3000)
     control.press("Escape")
     return False
 
 
-def _is_done(field: _Field, filled: dict[str, str]) -> bool:
-    if field.kind == "file":
-        return "Resume" in filled and _resume_field([field]) is not None
-    return field.label in filled or field.answered
+_SHOWN_OPTIONS = '[role="option"]:visible'
+_NO_OPTIONS = re.compile(r"no (?:options|results|matches)|loading|type to|start typing", re.IGNORECASE)
 
 
 def _has_bot_check(page: Page) -> bool:
@@ -374,7 +572,10 @@ def _confirmations(page: Page) -> int:
     return total
 
 
-def _wait_for_confirmation(page: Page, already_said: int, stop: threading.Event, seconds: float) -> bool:
+def _wait_for_confirmation(
+    page: Page, already_said: int, stop: threading.Event, seconds: float, watch: Callable[[], None] = lambda: None
+) -> bool:
+    """`watch` is called while you work on the form."""
     ends = time.monotonic() + seconds
     while time.monotonic() < ends and not stop.is_set():
         if page.is_closed():
@@ -382,5 +583,6 @@ def _wait_for_confirmation(page: Page, already_said: int, stop: threading.Event,
         # Words that were already on the page before confirm nothing.
         if _CONFIRMED_PAGE.search(urlsplit(page.url).path) or _confirmations(page) > already_said:
             return True
+        watch()
         page.wait_for_timeout(500)
     return False

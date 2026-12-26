@@ -31,13 +31,13 @@ ALIASES: dict[str, list[str]] = {
     "LangChain": [], "LangGraph": [], "LLMs": ["LLM", "Large language models"], "RAG": [], "NLP": [],
     # Practices and qualifications
     "pytest": [], "Agile": [], "Scrum": [],
-    "Bachelor's degree": ["Bachelors degree", "Bachelor's", "Bachelor of", "B.Tech", "BTech", "B.E.", "B.Sc", "BSc"],
+    "Bachelor's degree": ["Bachelors degree", "Bachelor's", "Bachelor of", "B.Tech", "BTech", "B.E", "BE in", "BE Computer", "B.Sc", "BSc"],
     "Master's degree": ["Masters degree", "Master's", "Master of", "M.Tech", "MTech", "M.Sc", "MSc"],
     "PhD": ["Ph.D"], "AWS Certified": ["AWS Certification"],
 }
 
 # Short names that are also ordinary words or letters must match their exact case.
-_EXACT_CASE = {"C", "R", "Go", "REST", "Node", "Spark", "Rust", "Swift", "Helm", "Lambda", "Flask", "JS", "TS", "Mongo"}
+_EXACT_CASE = {"C", "R", "Go", "REST", "Node", "Spark", "Rust", "Swift", "Helm", "Lambda", "Flask", "JS", "TS", "Mongo", "BE in", "BE Computer"}
 # "Go to market" and "Go above and beyond" are not the language.
 _NOT_GO = r"(?!\s+(?:to|above|beyond|live|ahead|the|for|further|through)\b)"
 

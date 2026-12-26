@@ -3,7 +3,14 @@
 import re
 from datetime import date
 
-from roleradar.models import Evidence, JobDetails, RequirementMatch, Resume, ResumeEvidence, YearsFound
+from roleradar.models import (
+    Evidence,
+    JobDetails,
+    RequirementMatch,
+    Resume,
+    ResumeEvidence,
+    YearsFound,
+)
 from roleradar.safety import suspicious_lines
 from roleradar.skills import pattern
 
@@ -90,15 +97,9 @@ def find_years(resume: Resume, today: date) -> YearsFound:
     for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
         if section != "experience" or i in unsafe:
             continue
-        for match in DATE_RANGE.finditer(line):
-            start_name, start_no, start_year, end_name, end_no, end_year, _present = match.groups()
-            start = _month_index(start_year, start_name, start_no)
-            has_end_month = bool(end_name or end_no)
-            end = _month_index(end_year, end_name, end_no) + has_end_month if end_year else now + 1
-            worked = range(start, min(end, now + 1))
-            if worked:
-                months.update(worked)
-                evidence.append(Evidence(line_no=i + 1, quote=line))
+        if worked := _months_in(line, now):
+            months |= worked
+            evidence.append(Evidence(line_no=i + 1, quote=line))
     if months:
         return YearsFound(years=round(len(months) / 12, 1), evidence=evidence)
 
@@ -106,6 +107,32 @@ def find_years(resume: Resume, today: date) -> YearsFound:
         if (match := _STATED_YEARS.search(line)) and i not in unsafe:
             return YearsFound(years=float(match[1]), evidence=[Evidence(line_no=i + 1, quote=line)])
     return YearsFound(years=None, evidence=[])
+
+
+def skill_years(resume: Resume, name: str, today: date) -> float | None:
+    """Years in the dated jobs whose own lines show the skill. None if no dated job shows it."""
+    months: set[int] = set()
+    job: set[int] = set()
+    unsafe, now = suspicious_lines(resume.lines), today.year * 12 + today.month - 1
+    for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
+        if section != "experience" or i in unsafe:
+            continue
+        job = _months_in(line, now) or job
+        if _claims(line, name, resume.lines[i - 1] if i else ""):
+            months |= job
+    return round(len(months) / 12, 1) if months else None
+
+
+def _months_in(line: str, now: int) -> set[int]:
+    """The months covered by the dates on this line."""
+    months: set[int] = set()
+    for match in DATE_RANGE.finditer(line):
+        start_name, start_no, start_year, end_name, end_no, end_year, _present = match.groups()
+        start = _month_index(start_year, start_name, start_no)
+        has_end_month = bool(end_name or end_no)
+        end = _month_index(end_year, end_name, end_no) + has_end_month if end_year else now + 1
+        months.update(range(start, min(end, now + 1)))
+    return months
 
 
 def _month_index(year: str, month_name: str | None, month_no: str | None) -> int:

@@ -1,16 +1,19 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, type AnswersView, isActive, type Job, type JobsView, type Run } from "../api";
 import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
-import { Button, buttonStyle, Empty, ErrorNote, Loading, Notice, Page, plural, Section, showDate, SourceLink } from "../ui";
+import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, Section, showDate, showTime, SourceLink } from "../ui";
 
 export function Jobs() {
-  const { data, error, reload } = useApi<JobsView>("/jobs");
-  const runs = useApi<Run[]>("/runs", (list) => list.some(isActive));
+  const { data, error, reload } = useApi<JobsView>("/jobs", undefined, 60);
+  const runs = useApi<Run[]>("/runs", (list) => list.some(isActive), 30);
   const search = useStartRun();
   const active = runs.data?.filter((run) => isActive(run) && ["search", "alerts", "apply"].includes(run.kind)) ?? [];
-  const last = runs.data?.find((run) => run.kind === "search" && run.status === "done");
+  const finished = runs.data?.find((run) => !isActive(run))?.run_id;
+  useEffect(() => {
+    if (finished) reload(); // The agent may have found new jobs or applied to some.
+  }, [finished, reload]);
   return (
     <Page
       title="Jobs"
@@ -36,7 +39,8 @@ export function Jobs() {
           {data.titles.join(", ")}
           {data.places.length > 0 &&
             ` in ${data.places.join(", ")}, ${data.only_places ? "" : "elsewhere in the country, "}or remote`}.{" "}
-          {last && `Last search: ${showDate(last.started_at)}. `}
+          {data.last_search && `Last checked: ${showTime(data.last_search)}. `}
+          {data.next_search && new Date(data.next_search) > new Date() && `Next check: ${showTime(data.next_search)}. `}
           <Link to="/settings" className="text-accent underline underline-offset-2">
             Change
           </Link>
@@ -75,6 +79,7 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
   const { jobs } = view;
   const [text, setText] = useState("");
   const [show, setShow] = useState<Show>("all");
+  const [bestFirst, setBestFirst] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const wanted = text.trim().toLowerCase();
   const isRemote = (job: Job) => job.work_mode === "remote" || /remote/i.test(job.place ?? "");
@@ -90,6 +95,7 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
       fits[show](job) &&
       `${job.title} ${job.company} ${job.place ?? ""} ${job.matched.join(" ")}`.toLowerCase().includes(wanted),
   );
+  if (bestFirst) shown.sort((a, b) => Number(a.partial) - Number(b.partial) || b.score - a.score);
   const yours = jobs.filter(fits.yours).length;
   return (
     <section aria-label="Jobs" className="rounded-lg border border-line bg-surface">
@@ -120,6 +126,15 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
           <option value="agent">The agent will try</option>
           {view.places.length > 0 && <option value="near">In your city</option>}
           <option value="remote">Remote</option>
+        </select>
+        <select
+          aria-label="Order"
+          value={bestFirst ? "best" : "new"}
+          onChange={(e) => setBestFirst(e.target.value === "best")}
+          className="field w-auto"
+        >
+          <option value="new">Newest first</option>
+          <option value="best">Best match first</option>
         </select>
         <span aria-live="polite" className="text-muted">
           {plural(shown.length, "job")}
@@ -196,7 +211,9 @@ export function Facts({ job, yourYears }: { job: Job; yourYears: number | null }
         {[job.place ?? "Not stated", mode].filter(Boolean).join(", ")}
         {job.near_you && <span className="text-muted"> (your city)</span>}
       </Fact>
-      {job.posted_on && <Fact name="Posted">{showDate(job.posted_on)}</Fact>}
+      <Fact name="Posted">
+        <Posted job={job} />
+      </Fact>
       {job.matched.length > 0 && <Fact name="You have">{job.matched.slice(0, 6).join(", ")}</Fact>}
       {job.gaps.length > 0 && <Fact name="Missing">{job.gaps.slice(0, 5).join(", ")}</Fact>}
     </dl>
@@ -209,6 +226,26 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
       <dt className="w-24 shrink-0 text-muted sm:w-auto">{name}</dt>
       <dd className="min-w-0 wrap-anywhere">{children}</dd>
     </div>
+  );
+}
+
+function Posted({ job }: { job: Job }) {
+  if (job.posted_on) {
+    const days = daysSince(job.posted_on);
+    const ago = days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
+    return (
+      <>
+        {ago} <span className="text-muted">({showDate(job.posted_on)})</span>
+      </>
+    );
+  }
+  return (
+    <>
+      Not stated{" "}
+      <span className="text-muted">
+        ({job.emailed_on ? `in an alert email of ${showDate(job.emailed_on)}` : `found on ${showDate(job.found_on)}`})
+      </span>
+    </>
   );
 }
 
@@ -245,7 +282,7 @@ export function JobActions({ job, onChange }: { job: Job; onChange: () => void }
       {job.agent === "yours" && job.can_fill && (
         <Button
           disabled={form.busy}
-          title="Opens the form in Chrome with your details filled in. You press Submit."
+          title="Opens the form in Chrome with your resume attached and your details filled in. You press Submit."
           onClick={() => form.start(`/jobs/${job.job_id}/form`)}
         >
           Open filled-in form
@@ -283,16 +320,19 @@ function TextButton(props: { label: string; disabled: boolean; onClick: () => vo
   );
 }
 
-/** All that stops the agent on some forms. An answer is used on every form that asks the same. */
+const FEW_QUESTIONS = 5;
+
+/** What the agent could not answer on some forms. An answer is used on every form that asks the same. */
 function Questions({ onAnswered }: { onAnswered: () => void }) {
-  const { data, reload } = useApi<AnswersView>("/answers");
+  const { data, reload } = useApi<AnswersView>("/answers", undefined, 60);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [all, setAll] = useState(false);
   const { busy, error, run } = useAction();
   if (!data?.asked.length) return null;
   return (
     <Section
-      title={`Answer ${plural(data.asked.length, "question")} so the agent can apply`}
-      note="Answer once. The agent uses it on every form that asks the same, and applies as soon as nothing is missing."
+      title={`${plural(data.asked.length, "question")} the agent cannot answer from your details`}
+      note="Answer once. The agent then fills it in on every form that asks the same, and applies by itself where a form has no bot check."
     >
       <form
         className="space-y-4"
@@ -306,20 +346,40 @@ function Questions({ onAnswered }: { onAnswered: () => void }) {
           });
         }}
       >
-        {data.asked.map((question) => (
-          <label key={question} className="block text-sm">
-            <span className="mb-1.5 block font-medium wrap-anywhere">{question}</span>
-            <input
-              value={answers[question] ?? ""}
-              onChange={(e) => setAnswers({ ...answers, [question]: e.target.value })}
-              className="field"
-            />
-          </label>
-        ))}
+        {data.asked.slice(0, all ? undefined : FEW_QUESTIONS).map(({ question, options, jobs }) => {
+          const box = {
+            value: answers[question] ?? "",
+            onChange: (e: { target: { value: string } }) => setAnswers({ ...answers, [question]: e.target.value }),
+            className: "field",
+          };
+          return (
+            <label key={question} className="block text-sm">
+              <span className="mb-1.5 block wrap-anywhere">
+                <span className="font-medium">{question}</span>
+                {jobs > 1 && <span className="text-muted"> (asked by {jobs} jobs)</span>}
+              </span>
+              {options.length ? (
+                <select {...box}>
+                  <option value="">Choose…</option>
+                  {options.map((option) => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </select>
+              ) : (
+                <input {...box} />
+              )}
+            </label>
+          );
+        })}
         <ErrorNote>{error}</ErrorNote>
-        <Button kind="main" type="submit" disabled={busy || !Object.values(answers).some((text) => text.trim())}>
-          Save answers
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button kind="main" type="submit" disabled={busy || !Object.values(answers).some((text) => text.trim())}>
+            Save answers
+          </Button>
+          {!all && data.asked.length > FEW_QUESTIONS && (
+            <Button onClick={() => setAll(true)}>Show {data.asked.length - FEW_QUESTIONS} more</Button>
+          )}
+        </div>
       </form>
     </Section>
   );

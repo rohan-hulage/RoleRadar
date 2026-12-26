@@ -19,7 +19,7 @@ def _normal(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("’", "'")).strip().lower()
 
 
-def _numbers(text: str) -> set[float]:
+def numbers_in(text: str) -> set[float]:
     digits = {float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
     words = {float(_NUMBER_WORDS[w]) for w in re.findall(r"[a-z]+", text.lower()) if w in _NUMBER_WORDS}
     return digits | words
@@ -31,13 +31,13 @@ def _states(amount: float, numbers: set[float]) -> bool:
 
 def amount_in(amount: float, text: str) -> bool:
     """True if the text has this amount, written in full or in thousands, lakhs, millions or crores."""
-    numbers = _numbers(text)
+    numbers = numbers_in(text)
     return _states(amount, numbers) or amount / 1_000_000 in numbers
 
 
 def check_job_details(details: JobDetails, job_text: str) -> tuple[JobDetails, list[str]]:
     """Blank out any field that the job text does not support."""
-    text, numbers = _normal(job_text), _numbers(job_text)
+    text, numbers = _normal(job_text), numbers_in(job_text)
     clean, warnings = details.model_copy(deep=True), []
 
     for field in ("title", "company", "location"):

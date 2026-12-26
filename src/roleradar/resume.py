@@ -1,6 +1,7 @@
 """Reads a PDF, DOCX or text resume into numbered lines."""
 
 import re
+from contextlib import suppress
 from pathlib import Path
 
 from docx import Document
@@ -30,7 +31,19 @@ def load_resume(path: Path) -> Resume:
     lines = [line for line in lines if line]
     if not lines:
         raise ResumeError(f"{path.name} has no readable text. If it is a scan, export a text PDF.")
-    return Resume(name=path.name, lines=lines)
+    return Resume(name=path.name, lines=lines, links=_links(path))
+
+
+def _links(path: Path) -> list[str]:
+    """Web addresses that the file keeps behind words. A resume without them is still complete."""
+    found: list[str] = []
+    with suppress(Exception):  # Parsers raise many types on unusual links.
+        if path.suffix.lower() == ".docx":
+            found = [link.target_ref for link in Document(str(path)).part.rels.values() if link.reltype.endswith("/hyperlink")]
+        elif path.suffix.lower() == ".pdf":
+            notes = [note.get_object() for page in PdfReader(path).pages for note in page.get("/Annots") or []]
+            found = [str(note["/A"]["/URI"]) for note in notes if "/URI" in note.get("/A", {})]
+    return [link for link in dict.fromkeys(found) if link.startswith(("http://", "https://"))]
 
 
 def _read_text(path: Path) -> list[str]:

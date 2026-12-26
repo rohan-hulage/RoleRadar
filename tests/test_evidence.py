@@ -2,6 +2,7 @@ import pytest
 
 from roleradar.evidence import find_evidence, find_years
 from roleradar.models import Resume
+from roleradar.skills import find_skills
 
 
 def resume(*lines: str) -> Resume:
@@ -55,3 +56,11 @@ def test_years_count_overlaps_once_and_ignore_education(today):
 
 def test_years_are_unknown_without_dates(today):
     assert find_years(resume("Experience", "Worked at Acme"), today).years is None
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [("BE in Civil Engineering", True), ("B.E. (Mechanical)", True), ("To be in charge of builds", False), ("Must BE ABLE to travel", False)],
+)
+def test_an_indian_engineering_degree_is_a_bachelors_degree(line, shown):
+    assert ("Bachelor's degree" in find_skills(line)) is shown

@@ -22,7 +22,7 @@ class Autopilot:
     years: float | None  # Your experience, from your resume.
     applications: list[Application]
     attempts: list[Attempt]
-    can_answer: Callable[[str], bool]
+    is_answered: Callable[[Attempt], bool]  # Whether every question that stopped the agent has an answer now.
     form_address: Callable[[Match], str | None]
     has_file: Callable[[Match], bool]  # Whether the file of the resume chosen for this job was kept.
     today: date
@@ -70,5 +70,5 @@ class Autopilot:
 
     def _can_try_again(self, attempt: Attempt) -> bool:
         """Once you have answered everything that stopped the agent."""
-        answered = bool(attempt.questions) and all(map(self.can_answer, attempt.questions))
-        return attempt.state == "yours" and answered and not attempt.has_bot_check
+        open_again = attempt.state == "yours" and bool(attempt.questions) and not attempt.has_bot_check
+        return open_again and self.is_answered(attempt)

@@ -77,5 +77,10 @@ export function Bar({ value, max, track = false }: { value: number; max: number;
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 export const words = (name: string) => name.replaceAll("_", " ");
 export const daysSince = (day: string) => Math.floor((Date.now() - new Date(`${day}T00:00`).getTime()) / 86_400_000);
+export const showTime = (iso: string) => {
+  const at = new Date(iso);
+  const today = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString(undefined, today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+};
 export const showDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T00:00` : iso).toLocaleDateString(undefined, { dateStyle: "medium" });

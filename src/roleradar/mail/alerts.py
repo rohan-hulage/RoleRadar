@@ -8,8 +8,9 @@ import email
 import email.policy
 import re
 from collections import Counter
+from datetime import date
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlencode
 
@@ -87,6 +88,11 @@ def read_alerts(messages: list[bytes]) -> Collected:
 def read_alert(message: bytes) -> list[RawJob]:
     """The jobs in one alert. An email from anyone else gives none."""
     parsed = email.message_from_bytes(message, policy=email.policy.default)
+    came_on = _day(parsed)
+    return [job.model_copy(update={"emailed_on": came_on}) for job in _jobs_in(parsed)]
+
+
+def _jobs_in(parsed: EmailMessage) -> list[RawJob]:
     source = _source(parsed)
     body = parsed.get_body(preferencelist=("html",)) if source else None
     if body is None:
@@ -136,6 +142,13 @@ def _suggestion(subject: str, markup: str) -> list[RawJob]:
         body="\n".join(kept),
     )
     return [job.model_copy(update={"partial": True})]
+
+
+def _day(message: EmailMessage) -> date | None:
+    try:
+        return parsedate_to_datetime(str(message["Date"])).date()
+    except (TypeError, ValueError):
+        return None
 
 
 def _address(message: EmailMessage) -> str:

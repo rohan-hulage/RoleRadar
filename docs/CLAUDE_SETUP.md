@@ -1,11 +1,12 @@
 # Set up Claude
 
-The app works without Claude, but then it cannot look up salaries, and it reads jobs with simple rules.
+The app works without Claude, but then it cannot look up salaries, it reads jobs with simple rules, and it leaves more form
+questions to you.
 There are two separate parts. You can use either one.
 
-## 1. Salaries, with your Claude plan
+## 1. Salaries and form questions, with your Claude plan
 
-You need a paid Claude plan (Pro, Max, Ultra, Team or Enterprise). There is no extra bill: lookups count toward your
+You need a paid Claude plan (Pro, Max, Ultra, Team or Enterprise). There is no extra bill: this counts toward your
 plan's usage limits, which you share with your other Claude use.
 
 1. Install [Claude Code](https://code.claude.com/docs/en/setup), in a terminal:
@@ -21,8 +22,12 @@ plan's usage limits, which you share with your other Claude use.
 3. Press **Find new jobs**. From then on, each search for jobs also looks up the salaries that postings leave out, for up to
    40 roles and best matches first. Change the number in **Settings**.
 
-The app runs Claude Code with web search as its only tool, in an empty folder. If you are signed out or reach your
-plan's limit, the lookups stop, the activity list says why, and they go on after the next search.
+The app runs Claude Code in an empty folder, with web search as its only tool for salaries and no tools for form questions.
+If you are signed out or reach your plan's limit, the lookups stop, the activity list says why, and they go on after the
+next search.
+
+Claude is asked only about form questions that the app's own rules cannot answer. To turn this off, untick **Let Claude
+answer form questions that need reading** in **Settings**.
 
 ## 2. More accurate scores, with the Claude API
 
@@ -47,8 +52,20 @@ the Console. You can also set a monthly spend limit there.
 
 ## What is sent to Claude
 
-- To read a job: the job's text. Your resume is never sent.
+- To read a job: the job's text. Nothing about you.
 - To look up a salary: the company, job title, place and experience asked for. Nothing about you.
+- To answer form questions, unless you turn it off: the questions, the company's name, the text of your resume, your city, the
+  places and work modes you want, and your saved answers. Your name, email, phone number, profile links, address, salary, and
+  answers about you as a person or your right to work are left out. Your employers, schools and dates are part of the resume
+  text, so they are sent.
+
+## How far to trust an answer on a form
+
+Claude must quote the words in your details that back an answer, and the app drops the answer if those words are not there, if it
+uses a number that is not there, or if the form does not offer it. A correct quote can still be misread, so check the form
+before you press Submit. Texts such as "Why do you want this job?" are only drafted in forms that you send yourself.
+
+Claude is never asked to agree to something, or about your salary, health, right to work, criminal record or you as a person.
 
 ## How far to trust a salary
 

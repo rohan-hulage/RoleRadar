@@ -5,7 +5,7 @@ applies by itself where it can, and keeps track of every application.
 
 ```mermaid
 flowchart LR
-    R[Your resume] --> F[Find and score jobs, every day]
+    R[Your resume] --> F[Find and score jobs, every hour]
     F --> J[Jobs page]
     F --> A{Can the agent finish the form?}
     A -->|yes| C[Agent applies]
@@ -22,16 +22,18 @@ flowchart LR
 
 | Part of `src/roleradar/` | What it does |
 |---|---|
-| `profile.py`, `places.py`, `roles.py` | Reads titles, city and skills from the resume, and decides whether a place or a kind of work suits you |
+| `profile.py`, `places.py`, `roles.py` | Reads titles, city, education and skills from the resume, and decides whether a place or a kind of work suits you |
 | `sources/` | Official job APIs, with retries and a cache. `companies.py` lists companies hiring in India |
 | `mail/` | Read-only Gmail connection, job alert reader, application update reader |
 | `intake.py`, `graph.py` | The LangGraph workflow: duplicates, shortlist, extraction, evidence, score |
 | `evidence.py`, `scoring.py` | The resume line behind each requirement, and the score. Plain Python, no LLM |
 | `safety.py`, `grounding.py` | Withhold hidden instructions, and drop job facts the text does not support |
 | `experience.py`, `pay.py` | The experience a job asks for, and what it pays: stated, or reported on the web |
-| `llm/` | The Claude API, Claude Code for salaries only, and the free mock |
+| `llm/` | The Claude API, Claude Code for salaries and form questions, and the free mock |
 | `autopilot.py` | Decides which jobs the agent applies to, and gives the reason for the others |
-| `applicant.py`, `apply.py` | Answers for forms, and the agent that fills them in |
+| `applicant.py`, `choices.py` | Answers for forms by rules, and the offered choice that says the same |
+| `assistant.py` | Asks Claude about the other questions, and checks each answer against your details |
+| `apply.py` | The agent that opens a form, attaches the resume and fills it in |
 | `applications.py`, `matches.py` | Your applications and saved answers, and the scored jobs |
 | `workflow.py`, `activity.py`, `schedule.py` | Runs the work in the background, records each step, starts regular work |
 | `api.py`, `settings.py`, `cli.py` | Web API, settings, and the `roleradar serve` command |
@@ -67,7 +69,9 @@ days, and you are never asked to search yourself. See [CLAUDE_SETUP.md](CLAUDE_S
 Whatever you leave empty in Settings comes from the resume: titles from dated jobs (intern titles only if
 there are no others), the city near your name or in your latest job, and skills with evidence.
 
-A job from an alert email or Adzuna has no full description, so it is listed without a score, after the jobs that score 60 or more.
+The newest jobs come first, by posting date. An alert email does not give that date, so its jobs are placed by the day the
+email came, and the card says so. Jobs with neither date come last. You can also sort by best match, and there jobs from an
+alert email or Adzuna come last, because without a full description they have no score.
 
 ## Applying
 
@@ -82,11 +86,20 @@ A job is left for you if any of these is true. The card says which:
 - the form requires an answer the agent does not have. It tries again once you have answered
 - the agent already sent 3 applications to that company in 30 days
 
-It also stops at a daily limit (50). **Open filled-in form** opens the form in Chrome with your details filled in,
-and you press Submit.
+It also stops at a daily limit (50). **Open filled-in form** opens the form in Chrome with your resume attached and
+your details filled in, and you press Submit. What you type there yourself is kept for the next form, once you have sent it.
 
-- Contact details come from the resume. Other questions are answered only if you saved an answer to the
-  same question. Nothing is guessed, and an answer the form does not offer is not replaced by a similar one.
+- The resume counts as attached only once the page shows it. A page that is still starting can drop the file, so the agent
+  waits for the page and tries up to 3 times.
+- A question is answered by the first of these that can:
+  1. your saved answer to the same question, or to the same thing in other words ("Current CTC", "Current salary")
+  2. rules in `applicant.py`, from your resume and settings. For example your state from your city, years with a skill from
+     dated jobs, or "No" to having worked at a company your resume does not name
+  3. Claude, if you use it. It must quote your details, and an answer is dropped if the quote or a number is not in them
+- Nothing is guessed. That your resume does not mention a skill is never a "No". Agreements, salary, the right to work and
+  questions about you as a person are only answered with what you saved. If a form insists on a personal question and offers
+  "prefer not to say", the agent chooses that.
+- Texts in your own voice are drafted only in forms that you send yourself.
 - The form is checked before anything is typed or uploaded, so a form the agent cannot finish never gets
   your resume.
 - Submit is pressed once. If the site then confirms nothing, the job is left for you to check, and never retried.
@@ -106,10 +119,10 @@ applications at the company and the role is not named, nothing changes and the l
 
 ## Regular work
 
-While the app is open it searches for jobs every day. Work it missed while closed starts when it opens. After a failure
-it waits 6 hours.
+While the app is open it searches for jobs every hour, and the Jobs page updates by itself. Work it missed while closed starts
+when it opens. The activity list keeps only the last of the searches that found nothing new.
 
-It opens your email once a week, for application news and job alerts together, and never during the daily search. It
+It opens your email once a week, for application news and job alerts together, and never during a job search. It
 asks first, and reads only the inbox of the address your applications are sent with. If Google ends the permission, it
 asks again. You can turn each of these off in Settings. See [EMAIL.md](EMAIL.md).
 
@@ -150,7 +163,8 @@ Everything is in `data/`, which git ignores: `jobs.db`, `applications.db` (with 
 | Instructions hidden in a job or resume | Matching sentences are withheld from the LLM and from evidence, and shown to you |
 | LLM invents a job fact | Titles, places, numbers and quotes must appear in the job text, or they are dropped |
 | LLM influences the score | Its output has no score field, and scoring never calls it |
-| A false answer in an application | Only resume details and your own saved answers are used |
+| A false answer in an application | Only your resume, settings and saved answers are used. Claude's answers need a quote from them |
+| Instructions hidden in a form's question | The question is not given to Claude, which has no tools and only returns answers |
 | Sending the same application twice | Each attempt is saved before Submit is pressed, also if the app is closed halfway |
 | A made-up salary | Dropped unless its numbers, quote and link are in the search results. The source is linked |
 | A form on an unknown site | The agent opens only Greenhouse, Lever and Ashby addresses |

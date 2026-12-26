@@ -1,7 +1,6 @@
 # Copy to sources.toml and edit. Read docs/SOURCES.md before adding anything new.
 
 jobs_per_search = 100    # Most jobs sent to the LLM in one run. This limits the cost.
-cache_hours = 6         # Do not ask a source again within this time. The minimum is 1.
 
 # General job boards
 arbeitnow = true        # Mostly Europe

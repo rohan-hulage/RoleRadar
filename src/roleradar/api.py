@@ -17,19 +17,31 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from roleradar.activity import Runner, RunLog
-from roleradar.applicant import DETAIL_NAMES, answer, details_from
+from roleradar.activity import RunLog, Runner
+from roleradar.applicant import YES_OR_NO, Answers, Known, details_from
 from roleradar.applications import Application, Applications, Attempt, State, new_id
 from roleradar.apply import PageDidNotOpen, form_address
+from roleradar.assistant import Assistant
 from roleradar.autopilot import Autopilot
+from roleradar.choices import plain
 from roleradar.config import ConfigError, data_dir
 from roleradar.graph import forget_resume, make_checkpointer
 from roleradar.intake import still_suits
-from roleradar.llm import LLM, MockLLM, make_llm, make_pay_finder
+from roleradar.llm import LLM, MockLLM, make_form_reader, make_llm, make_pay_finder
 from roleradar.llm.claude_code import find_claude_code
 from roleradar.mail import Gmail, read_alerts, read_update
 from roleradar.matches import Matches
-from roleradar.models import JobDetails, Match, Preferences, Recommendation, Resume, ResumeEvidence, Run, ScoreCard
+from roleradar.models import (
+    JobDetails,
+    Match,
+    Preferences,
+    Question,
+    Recommendation,
+    Resume,
+    ResumeEvidence,
+    Run,
+    ScoreCard,
+)
 from roleradar.pay import PayReport, PayReports
 from roleradar.places import city_name, place_rank
 from roleradar.profile import from_resumes, with_default_sources, with_resume
@@ -90,7 +102,9 @@ class JobsView(BaseModel):
     only_places: bool  # You chose the places, so other cities are left out.
     applies_alone: bool
     applied_today: int
-    jobs: list[JobRow]
+    last_search: datetime | None
+    next_search: datetime | None  # None if searching by itself is turned off.
+    jobs: list[JobRow]  # Newest first.
 
 
 class JobView(BaseModel):
@@ -143,10 +157,18 @@ class EmailView(BaseModel):
     next_check: datetime | None
 
 
+class Asked(BaseModel):
+    """A question on the forms of listed jobs that the agent has no answer to."""
+
+    question: str
+    options: list[str]
+    jobs: int  # How many of the listed jobs ask it.
+
+
 class AnswersView(BaseModel):
-    details: dict[str, str | None]  # Contact details from your resume.
+    details: dict[str, str | None]  # What forms often ask for, from your resume or your answers.
     saved: dict[str, str]
-    asked: list[str]  # Questions that are all that stops the agent from applying.
+    asked: list[Asked]  # The ones that most jobs ask come first.
 
 
 class SignIn(BaseModel):
@@ -210,8 +232,32 @@ class Services:
     def form_address(self, match: Match) -> str | None:
         return form_address(match.url, INDIA["greenhouse"] | self.app_settings().sources.greenhouse, match.company)
 
+    def answers_for(self, company: str = "", place: str | None = None, resume: Resume | None = None) -> Answers:
+        """What the agent answers on the forms of a company. Claude is not asked."""
+        return Answers(self._known(company, place, resume))
+
+    def _known(self, company: str, place: str | None, resume: Resume | None) -> Known:
+        resume = resume or next(iter(self.settings.resumes()), None)
+        saved = self.applications.answers()
+        return Known(resume=resume, saved=saved, wanted=self.preferences(), company=company, place=place)
+
+    def thinking_answers(self, match: Match, resume: Resume, report: Report, drafts: bool) -> Answers:
+        """The same, and Claude is asked about the questions that no rule answers."""
+        known, reader = self._known(match.company, match.place, resume), make_form_reader()
+        if reader is None or not self.app_settings().ask_claude:
+            return Answers(known)
+        assistant = Assistant(reader, self.applications, lambda step, detail: report(step, detail, match.title), drafts)
+        return Answers(known, lambda questions: assistant.think(known, questions))
+
+    def unanswered(self, attempt: Attempt) -> list[Question]:
+        """The questions that stopped the agent and still have no answer. One for a detail is named after the detail."""
+        match = self.matches.find(attempt.job_id)
+        answers = self.answers_for(attempt.company, match.place if match else None)
+        questions = [Question(text=text, options=attempt.options.get(text, [])) for text in attempt.questions]
+        return [_by_detail(question, answers) for question in questions if not _is_answered(question, answers)]
+
     def open_jobs(self) -> list[Match]:
-        """Jobs that fit what you want now, and that you have not applied to or hidden.
+        """Best first. Jobs that fit what you want now, and that you have not applied to or hidden.
 
         Old ones are left out, because they have often closed.
         """
@@ -241,6 +287,7 @@ class Services:
         if not self.settings.delete_resume(name):
             return False
         self.matches.forget(forget_resume(self.checkpointer, name))
+        self.applications.forget_thoughts()
         return True
 
     def start_search(self, title: str = "Find new jobs", find: Callable[[], Collected] | None = None) -> Run:
@@ -249,7 +296,7 @@ class Services:
             raise HTTPException(409, "Add your resume first.")
         inputs = job_inputs(settings, resumes)
         sources = with_default_sources(settings.sources, inputs["preferences"].locations)
-        kind = "alerts" if find else "search"  # Reading an alert does not replace the daily search.
+        kind = "alerts" if find else "search"  # Reading an alert does not replace the regular search.
         find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
 
         def work(report: Report) -> tuple[str, str | None]:
@@ -327,8 +374,7 @@ class Services:
     # ----- Applying -----
 
     def autopilot(self) -> Autopilot:
-        settings, resumes, saved = self.app_settings(), self.settings.resumes(), self.applications.answers()
-        details = details_from(resumes[0]) if resumes else {}
+        settings, resumes = self.app_settings(), self.settings.resumes()
         return Autopilot(
             on=settings.apply_alone,
             min_score=settings.apply_min_score,
@@ -336,7 +382,7 @@ class Services:
             years=from_resumes(resumes).years,
             applications=self.applications.all(),
             attempts=self.applications.attempts(),
-            can_answer=lambda question: answer(question, saved, details) is not None,
+            is_answered=lambda attempt: not self.unanswered(attempt),
             form_address=self.form_address,
             has_file=lambda match: self.resume_for(match) is not None,
             today=date.today(),
@@ -364,7 +410,9 @@ class Services:
             while match := next_job():
                 skip.add(match.job_id)
                 try:
-                    outcome = applicant.apply_alone(match, self.form_address(match), *self.resume_for(match))
+                    resume, file = self.resume_for(match)
+                    answers = self.thinking_answers(match, resume, report, drafts=False)
+                    outcome = applicant.apply_alone(match, self.form_address(match), answers, file)
                 except PageDidNotOpen as error:
                     report("open form", f"{error} It will be tried again later.", match.title)
                     not_opened += 1
@@ -391,8 +439,9 @@ class Services:
             raise HTTPException(409, f"Add {match.resume_name} again in Settings. Forms need the file itself.")
 
         def work(report: Report) -> tuple[str, str | None]:
-            applicant = Applicant(self.applications, report)
-            return applicant.open_for_you(match, address, *chosen, self._stopping).note, match.job_id
+            resume, file = chosen
+            answers = self.thinking_answers(match, resume, report, drafts=True)
+            return Applicant(self.applications, report).open_for_you(match, address, answers, file, self._stopping).note, match.job_id
 
         return self.runner.start("form", f"Your form: {match.title} at {match.company}", work, match.job_id)
 
@@ -402,8 +451,9 @@ class Services:
         if self.settings.resumes() and is_due(settings.search_every, *self.log.last("search"), now):
             self.start_search()
         started, done = self.log.last("apply")
-        just_failed = started and started != done and now - started < RETRY_AFTER
-        if not just_failed:
+        # A new job or a new answer starts this at once. Here it is for what is left, such as a page that did not open.
+        wait = PERIODS["hour"] if started == done else RETRY_AFTER
+        if not started or now - started >= wait:
             self.start_applying()
         if self.gmail.connected and is_due(settings.updates_every, *self.log.last("updates"), now):
             self.start_updates()
@@ -468,6 +518,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/jobs")
     def jobs() -> JobsView:
         preferences, resumes, autopilot = services.preferences(), services.settings.resumes(), services.autopilot()
+        every, (_, searched) = services.app_settings().search_every, services.log.last("search")
         return JobsView(
             titles=preferences.titles,
             places=[city_name(place) for place in preferences.locations],
@@ -477,7 +528,9 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
             your_years=autopilot.years,
             applies_alone=autopilot.on,
             applied_today=autopilot.sent_today,
-            jobs=[services.row(match, preferences.locations, autopilot) for match in services.open_jobs()],
+            last_search=searched,
+            next_search=searched + PERIODS[every] if searched and every in PERIODS else None,
+            jobs=[services.row(match, preferences.locations, autopilot) for match in newest_first(services.open_jobs())],
         )
 
     @app.get("/api/jobs/{job_id}")
@@ -592,15 +645,17 @@ def _add_application_routes(app: FastAPI, services: Services) -> None:
 
     @app.get("/api/answers")
     def answers() -> AnswersView:
-        resumes, saved = services.settings.resumes(), services.applications.answers()
-        details = details_from(resumes[0]) if resumes else {}
         listed = {match.job_id for match in services.open_jobs()}
-        stopped = [a for a in services.applications.attempts() if a.job_id in listed and not a.has_bot_check]
-        asked = [question for attempt in stopped for question in attempt.questions]
+        asked: dict[str, Asked] = {}
+        for attempt in services.applications.attempts():
+            if attempt.job_id in listed:
+                # Two questions of one form can ask for the same detail.
+                for key, question in {plain(question.text): question for question in services.unanswered(attempt)}.items():
+                    asked.setdefault(key, Asked(question=question.text, options=question.options, jobs=0)).jobs += 1
         return AnswersView(
-            details={name: details.get(name) for name in DETAIL_NAMES},
-            saved=saved,
-            asked=[question for question in dict.fromkeys(asked) if answer(question, saved, details) is None],
+            details=services.answers_for().details(),
+            saved=services.applications.answers(),
+            asked=sorted(asked.values(), key=lambda item: -item.jobs),
         )
 
     @app.put("/api/answers")
@@ -695,6 +750,27 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
             services.email_problem = str(error)
             return RedirectResponse("/settings#email", 303)
         return RedirectResponse("/applications", 303)
+
+
+def newest_first(matches: list[Match]) -> list[Match]:
+    """By the day a job was posted, or the day its alert came. Jobs without either come last. Best first within a day."""
+    return sorted(matches, key=lambda match: match.posted_on or match.emailed_on or date.min, reverse=True)
+
+
+def _is_answered(question: Question, answers: Answers) -> bool:
+    """The kind of question was not kept, so one that asks you to agree is also looked up as a box to tick."""
+    tick = question.model_copy(update={"kind": "tick"})
+    return answers.get(question) is not None or (not question.options and answers.get(tick) is not None)
+
+
+def _by_detail(question: Question, answers: Answers) -> Question:
+    """ "Current CTC", "Current salary (in lakhs)" and so on are one question to you."""
+    detail = answers.missing_detail(question)
+    if not detail and not question.options:
+        detail = answers.missing_detail(question.model_copy(update={"kind": "tick"}))
+    if not detail:
+        return question
+    return Question(text=detail, options=["Yes", "No"] if detail in YES_OR_NO else [])
 
 
 def _resume_info(resume: Resume, services: Services) -> ResumeInfo:

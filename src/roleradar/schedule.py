@@ -5,15 +5,15 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-PERIODS = {"day": timedelta(days=1), "week": timedelta(days=7)}
-RETRY_AFTER = timedelta(hours=6)  # After a failure.
-CHECK_EVERY_SECONDS = 600
+PERIODS = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(days=7)}
+RETRY_AFTER = timedelta(hours=6)  # After a failure, or sooner if the work is due more often than that.
+CHECK_EVERY_SECONDS = 60
 FIRST_CHECK_SECONDS = 5
 
 
 def is_due(every: str, last_started: datetime | None, last_done: datetime | None, now: datetime) -> bool:
     """Work missed while the app was closed is due as soon as it opens."""
-    if every not in PERIODS or (last_started and now - last_started < RETRY_AFTER):
+    if every not in PERIODS or (last_started and now - last_started < min(RETRY_AFTER, PERIODS[every])):
         return False
     return last_done is None or now - last_done >= PERIODS[every]
 

@@ -18,6 +18,14 @@ _ELSEWHERE = [
     ["Seattle"], ["Austin"], ["Boston"], ["Chicago"], ["Toronto"], ["Vancouver"], ["Singapore"], ["Dubai"],
     ["Sydney"], ["Melbourne"], ["Tokyo"],
 ]  # fmt: skip
+_STATES = {
+    "Karnataka": ["Bengaluru", "Mysuru", "Mangaluru", "Hubballi", "Belagavi"],
+    "Maharashtra": ["Mumbai", "Navi Mumbai", "Pune", "Nagpur", "Nashik"], "Haryana": ["Gurugram"],
+    "Tamil Nadu": ["Chennai", "Coimbatore"], "West Bengal": ["Kolkata"], "Kerala": ["Kochi", "Thiruvananthapuram"],
+    "Telangana": ["Hyderabad"], "Delhi": ["New Delhi", "Delhi"], "Uttar Pradesh": ["Noida", "Lucknow"],
+    "Gujarat": ["Ahmedabad", "Vadodara", "Surat"], "Rajasthan": ["Jaipur"], "Madhya Pradesh": ["Indore", "Bhopal"],
+    "Chandigarh": ["Chandigarh"], "Andhra Pradesh": ["Visakhapatnam"], "Odisha": ["Bhubaneswar"],
+}  # fmt: skip
 # Words that do not tie a job to another country.
 _OPEN = {"remote", "hybrid", "onsite", "on", "site", "office", "in", "or", "and", "worldwide", "anywhere", "global",
          "globally", "apac", "asia", "work", "from", "home", "multiple", "locations"}  # fmt: skip
@@ -26,6 +34,11 @@ _OPEN = {"remote", "hybrid", "onsite", "on", "site", "office", "in", "or", "and"
 def cities_in(text: str) -> list[str]:
     """The names of the first known city in the text, or an empty list."""
     return next((names for names in [*_INDIA, *_ELSEWHERE] if _mentions(text, names)), [])
+
+
+def state_of(city: str) -> str | None:
+    """The Indian state a known city is in."""
+    return next((state for state, cities in _STATES.items() if names_of(city)[0] in cities), None)
 
 
 def in_india(places: list[str]) -> bool:
