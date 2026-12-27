@@ -81,6 +81,19 @@ The newest jobs come first, by posting date. An alert email does not give that d
 email came, and the card says so. Jobs with neither date come last. You can also sort by best match, and there jobs from an
 alert email or Adzuna come last, because without a full description they have no score.
 
+## Closed jobs
+
+Every search also looks at the jobs already on your list, and takes closed ones off. The run on the Activity page says which.
+
+| Job from | How the agent knows that it has closed |
+|---|---|
+| Greenhouse, Lever and Ashby | The company's own list, which has every open job, no longer has its link. If the list comes back with the job, so does the job |
+| An alert email, at a company whose own list is read | No open job there has all the words of its title |
+| Another alert email | It cannot know, because sites such as LinkedIn do not allow programs to read their pages. The job leaves the list 21 days after the email, or when you choose **It's closed** |
+| Himalayas, Remote OK, Arbeitnow, Adzuna | The closing date, if the source gives one. Otherwise after 45 days |
+
+A list that could not be read, or came back empty, never closes a job.
+
 ## Applying
 
 After each search the agent applies by itself, without asking. You can turn this off in Settings. It works on
@@ -106,8 +119,8 @@ Chrome:
 - Not saved: boxes you tick, because that often means you agree to something, files you attach yourself, passwords, and
   codes that a site sends you, because they work once.
 - A window that you do not touch for 3 hours is closed. Up to 3 can be open at once.
-- A form that you opened is never sent by the agent. Its job stays listed until you send it, or say **I applied** or
-  **Not for me**, which also deletes what you typed.
+- A form that you opened is never sent by the agent. Its job stays listed until you send it, or say **I applied**,
+  **Not for me** or **It's closed**, which also deletes what you typed. It leaves the list too if the job closes.
 - A short answer is also used on other forms: at once if you give it on the card, and otherwise once you have sent the
   form. A long text is for its own job only.
 

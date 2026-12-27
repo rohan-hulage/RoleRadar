@@ -179,7 +179,7 @@ class _Field(BaseModel):
         return Question(text=self.label, options=options, kind=kind, required=self.required)
 
 
-def form_address(url: str | None, boards: dict[str, str], company: str) -> str | None:
+def form_address(url: str | None, boards: dict[str, str], company: str, source: str) -> str | None:
     """Where a job's application form is, or None if the agent cannot apply there.
 
     `boards` maps a company to its Greenhouse board, for companies that show the form on their own site.
@@ -194,8 +194,9 @@ def form_address(url: str | None, boards: dict[str, str], company: str) -> str |
         return f"https://{host}{path.removesuffix('/application')}/application"
     if host.endswith(".greenhouse.io"):
         return url
-    # Greenhouse's own number for the job is in the company's link, in one of these two places.
-    numbers = parse_qs(parts.query).get("gh_jid") or re.findall(r"\d{7,}", parts.path)
+    # Greenhouse's own number for the job is in the company's link, in one of these two places. A number in the path of
+    # another site, such as LinkedIn, is that site's own.
+    numbers = parse_qs(parts.query).get("gh_jid") or (re.findall(r"\d{7,}", parts.path) if source == "Greenhouse" else [])
     if numbers and (board := boards.get(company)):
         return f"https://job-boards.greenhouse.io/embed/job_app?for={quote(board)}&token={quote(numbers[-1])}"
     return None

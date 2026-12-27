@@ -344,9 +344,10 @@ def test_details_come_from_the_resume():
         ("https://job-boards.greenhouse.io/acme/jobs/1", "https://job-boards.greenhouse.io/acme/jobs/1"),
         ("https://acme.example/jobs?gh_jid=7", "https://job-boards.greenhouse.io/embed/job_app?for=acme&token=7"),
         ("https://acme.example/careers/8564138", "https://job-boards.greenhouse.io/embed/job_app?for=acme&token=8564138"),
-        ("https://www.linkedin.com/jobs/view/1", None), ("https://jobs.lever.co.evil.example/1", None),
+        ("https://www.linkedin.com/jobs/view/1234567890", None), ("https://jobs.lever.co.evil.example/1", None),
         ("https://evilgreenhouse.io/1", None), ("http://jobs.lever.co/acme/1", None), (None, None),
     ],
 )  # fmt: skip
 def test_the_agent_only_applies_on_known_company_boards(url, expected):
-    assert form_address(url, {"Acme": "acme"}, "Acme") == expected
+    source = "LinkedIn" if url and "linkedin" in url else "Greenhouse"
+    assert form_address(url, {"Acme": "acme"}, "Acme", source) == expected

@@ -1,5 +1,6 @@
 """The job agent's work: find and score jobs, look up what they pay, and apply."""
 
+import re
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -38,6 +39,7 @@ from roleradar.sources import Collected, collect_jobs
 from roleradar.sources.http import SourceError
 
 MAX_FAILURES_IN_A_ROW = 3
+COMPANY_LISTS = {"Greenhouse", "Lever", "Ashby"}  # These give every open job of a company. Other sources give some.
 OPEN_IN_CHROME = "The form is open in Chrome. What you type there is saved."
 _LEFT = {"questions", "options", "long"}  # What a form still needs.
 
@@ -61,6 +63,7 @@ class SearchSummary(BaseModel):
     to_score: int
     left_for_later: int
     scored: int = 0
+    closed: int = 0
     failures: list[str] = []
     problems: list[str] = []
 
@@ -70,6 +73,7 @@ class SearchSummary(BaseModel):
             f"{self.unsuitable} have other titles or places, and {self.skipped} were already seen, repeated or expired.",
             f"{self.too_senior} are for another level of experience." if self.too_senior else "",
             f"{self.left_for_later} more fit and are left for the next search." if self.left_for_later else "",
+            f"Took {self.closed} off your list, because {'it has' if self.closed == 1 else 'they have'} closed." if self.closed else "",
             *self.failures,
         ]
         return " ".join(filter(None, parts))
@@ -86,8 +90,13 @@ class Workflow:
         self._llm = llm
         self._graph = build_job_graph(llm, checkpointer, self._today)
 
-    def search(self, find: Callable[[], Collected], limit: int, inputs: JobState, report: Report) -> SearchSummary:
-        """Find jobs and score the ones that may suit you."""
+    def search(
+        self, find: Callable[[], Collected], limit: int, inputs: JobState, report: Report, on_list: set[str] | None = None
+    ) -> SearchSummary:
+        """Find jobs and score the ones that may suit you.
+
+        `on_list` has the IDs of the jobs you see now. Give it if `find` asks every source, to take closed ones off.
+        """
         intake = build_intake_graph(find, inputs["preferences"], limit, self._today, known=self._why_known(inputs))
         result = _run_intake(intake, report)
         summary = SearchSummary(
@@ -98,6 +107,7 @@ class Workflow:
             to_score=len(result["new_jobs"]),
             left_for_later=result["left_for_later"],
             problems=result["problems"],
+            closed=0 if on_list is None else self.remove_closed(result["collected"], on_list, report),
         )
         failed_in_a_row = 0
         for job in result["new_jobs"]:
@@ -114,6 +124,37 @@ class Workflow:
                 failed_in_a_row = 0
                 summary.scored += 1
         return summary
+
+    def remove_closed(self, found: list[RawJob], on_list: set[str], report: Report) -> int:
+        """Take jobs off your list that their company no longer lists. `found` is what every source gave just now.
+
+        A list that could not be read has no jobs here, so nothing is removed because of it. A job from an alert email,
+        such as LinkedIn's, is compared by title if the company's own list was read. The general job
+        boards are not compared, because they still give the job themselves.
+        """
+        links: dict[tuple[str, str], set[str | None]] = {}
+        titles: dict[str, list[set[str]]] = {}
+        for job in found:
+            if job.source in COMPANY_LISTS and job.company:
+                links.setdefault((job.source, job.company), set()).add(job.url)
+                titles.setdefault(job.company.lower(), []).append(title_words(job.title or ""))
+        already, removed = self._matches.closed(), 0
+        for match in self._matches.all():
+            if match.source in COMPANY_LISTS:
+                listed = links.get((match.source, match.company))
+                is_open = None if listed is None else match.url in listed
+            else:  # The same title, or one that says more, may be the same job.
+                listed = titles.get(match.company.lower()) if match.partial else None
+                is_open = None if listed is None else any(title_words(match.title) <= title for title in listed)
+            is_closed = bool(already & {match.job_id, match.url})
+            if is_open and is_closed:
+                self._matches.reopen(match)
+            elif is_open is False and not is_closed:
+                self._matches.close(match)
+                if match.job_id in on_list:  # Not one that you applied to or hid.
+                    removed += 1
+                    report("check for closed jobs", f"{match.company} no longer lists it, so it is off your list.", match.title)
+        return removed
 
     def score(self, job: RawJob, inputs: JobState, report: Report) -> Match:
         state: JobState = {"job_id": job_id(job), "job": job, **inputs}
@@ -161,6 +202,14 @@ def applied_keys(applications: list[Application]) -> set:
 
 def role_key(title: str | None, company: str | None) -> tuple[str, str] | None:
     return (title.strip().lower(), company.strip().lower()) if title and company else None
+
+
+def title_words(title: str) -> set[str]:
+    words = re.findall(r"[a-z0-9+#]+", title.lower())
+    return {_SHORT.get(word, word) for word in words}
+
+
+_SHORT = {"sr": "senior", "jr": "junior", "engg": "engineer"}
 
 
 def find_jobs(sources: SourcesConfig, preferences: Preferences, folder: Path) -> Collected:

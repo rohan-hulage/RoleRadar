@@ -28,6 +28,7 @@ class Matches(Store):
         found_on    TEXT NOT NULL,
         partial     INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS closed (key TEXT PRIMARY KEY, by_you INTEGER NOT NULL);
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -61,6 +62,19 @@ class Matches(Store):
         """
         for scored in inputs_ids:
             self._run("UPDATE matches SET version = 0, inputs_id = '' WHERE inputs_id = ? AND NOT partial", (scored,))
+
+    def close(self, match: Match, by_you: bool = False) -> None:
+        """The job no longer takes applications, so it is not listed."""
+        for key in filter(None, (match.job_id, match.url)):
+            self._run("INSERT OR REPLACE INTO closed VALUES (?, ?)", (key, by_you))
+
+    def reopen(self, match: Match) -> None:
+        """Its company lists it again. What you said yourself is kept."""
+        self._run("DELETE FROM closed WHERE NOT by_you AND key IN (?, ?)", (match.job_id, match.url))
+
+    def closed(self) -> set[str]:
+        """The IDs and links of closed jobs."""
+        return {key for (key,) in self._run("SELECT key FROM closed")}
 
     def find(self, job_id: str) -> Match | None:
         found = self._matches("WHERE job_id = ?", (job_id,))

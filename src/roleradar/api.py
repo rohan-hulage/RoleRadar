@@ -69,6 +69,7 @@ from roleradar.workflow import (
 )
 
 MAX_JOB_AGE_DAYS = 45
+MAX_ALERT_AGE_DAYS = 21  # After the alert email, because the agent may not look at those sites to see if a job has closed.
 MAX_UPLOAD_BYTES = 5_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 FRONTEND = Path(__file__).parents[2] / "frontend" / "dist"
@@ -124,6 +125,7 @@ class JobView(BaseModel):
     recommendation: Recommendation
     warnings: list[str]
     application: Application | None
+    closed: bool  # It no longer takes applications.
     your_years: float | None
 
 
@@ -212,18 +214,20 @@ class Services:
     def row(self, match: Match, places: list[str], autopilot: Autopilot) -> JobRow:
         why, attempt = autopilot.why_yours(match), autopilot.attempt(match)
         applying = autopilot.is_trying(match) and not attempt.by_you
+        address = self.form_address(match)
         return JobRow(
             **match.model_dump(),
             near_you=bool(places) and place_rank(match.place, places) == 0,
-            can_fill=self.form_address(match) is not None and self.resume_for(match) is not None,
+            can_fill=address is not None and self.resume_for(match) is not None,
             pay=None if match.salary else self.pay.find(match, date.today()),
             agent="applying" if applying else "yours" if why else "next",
             why_yours=why,
-            form=self.form_left(attempt) if attempt else None,
+            form=self.form_left(attempt) if attempt and address else None,
         )
 
     def form_address(self, match: Match) -> str | None:
-        return form_address(match.url, INDIA["greenhouse"] | self.app_settings().sources.greenhouse, match.company)
+        boards = INDIA["greenhouse"] | self.app_settings().sources.greenhouse
+        return form_address(match.url, boards, match.company, match.source)
 
     def form_left(self, attempt: Attempt) -> FormLeft | None:
         questions = self.unanswered(attempt)
@@ -268,19 +272,19 @@ class Services:
     def open_jobs(self) -> list[Match]:
         """Best first. Jobs that fit what you want now, and that you have not applied to or hidden.
 
-        Old ones are left out, because they have often closed. A form that you started stays until you are done with it.
+        Closed ones are left out, and old ones too, because they have often closed. Until then, a form that you started
+        stays until you are done with it.
         """
         started = {key for a in self.applications.attempts() if a.by_you for key in (a.job_id, a.url) if key}
         wanted = self.preferences()
-        applied, hidden = applied_keys(self.applications.all()), self.applications.hidden()
-        oldest = date.today() - timedelta(days=MAX_JOB_AGE_DAYS)
+        applied, gone = applied_keys(self.applications.all()), self.applications.hidden() | self.matches.closed()
         return [
             match
             for match in self.matches.all()
-            if (started & {match.job_id, match.url} or (match.found_on >= oldest and still_suits(match, wanted)))
+            if (started & {match.job_id, match.url} or (not _is_old(match) and still_suits(match, wanted)))
             and not (match.closes_on and match.closes_on < date.today())
             and not applied & {match.job_id, match.url, role_key(match.title, match.company)}
-            and not hidden & {match.job_id, match.url}
+            and not gone & {match.job_id, match.url}
         ]
 
     # ----- Work -----
@@ -323,8 +327,9 @@ class Services:
         settings = self.app_settings()
         inputs = job_inputs(settings, self.settings.resumes())
         sources = with_default_sources(settings.sources, inputs["preferences"].locations)
+        on_list = None if find else {match.job_id for match in self.open_jobs()}
         find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
-        summary = self.workflow().search(find, sources.jobs_per_search, inputs, report)
+        summary = self.workflow().search(find, sources.jobs_per_search, inputs, report, on_list)
         if summary.problems and not summary.found:
             raise WorkflowError("No source could be used. " + " ".join(summary.problems))
         self.start_applying()  # In its own run, at the same time as the salaries below.
@@ -397,6 +402,8 @@ class Services:
     def start_form(self, match: Match) -> Run:
         """Open one form, filled in, for you to send."""
         address = self.form_address(match)
+        if self.matches.closed() & {match.job_id, match.url}:
+            raise HTTPException(409, "This job has closed.")
         if address is None:
             raise HTTPException(409, "The agent cannot use this site's form. Open the posting and apply there.")
         if self.applications.for_job(match.job_id, match.url):
@@ -517,6 +524,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         return JobView(
             match=services.row(match, services.preferences().locations, autopilot),
             application=services.applications.for_job(job_id, match.url),
+            closed=bool(services.matches.closed() & {match.job_id, match.url}),
             your_years=autopilot.years,
             **shown,
         )
@@ -558,6 +566,13 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
     def hide(job_id: str) -> None:
         match = services.match(job_id)
         services.applications.hide(job_id, match.url)
+        services.applications.close_form(job_id, match.url)
+
+    @app.post("/api/jobs/{job_id}/closed", status_code=204)
+    def closed(job_id: str) -> None:
+        """You saw that it no longer takes applications."""
+        match = services.match(job_id)
+        services.matches.close(match, by_you=True)
         services.applications.close_form(job_id, match.url)
 
     @app.get("/api/runs")
@@ -733,6 +748,12 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
             services.email.problem = str(error)
             return RedirectResponse("/settings#email", 303)
         return RedirectResponse("/applications", 303)
+
+
+def _is_old(match: Match) -> bool:
+    if match.partial and match.emailed_on:
+        return match.emailed_on < date.today() - timedelta(days=MAX_ALERT_AGE_DAYS)
+    return match.found_on < date.today() - timedelta(days=MAX_JOB_AGE_DAYS)
 
 
 def newest_first(matches: list[Match]) -> list[Match]:

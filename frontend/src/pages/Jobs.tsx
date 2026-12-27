@@ -285,7 +285,7 @@ function Pay({ job }: { job: Job }) {
 /** Open the form or the posting, and say when you are done with a job. */
 export function JobActions({ job, onChange }: { job: Job; onChange: () => void }) {
   const action = useAction();
-  const mark = (what: "applied" | "hide") =>
+  const mark = (what: "applied" | "hide" | "closed") =>
     action.run(async () => {
       await api("POST", `/jobs/${job.job_id}/${what}`);
       onChange();
@@ -305,6 +305,9 @@ export function JobActions({ job, onChange }: { job: Job; onChange: () => void }
         </TextButton>
         <TextButton disabled={action.busy} onClick={() => mark("hide")} label={`Hide ${job.title}`}>
           Not for me
+        </TextButton>
+        <TextButton disabled={action.busy} onClick={() => mark("closed")} label={`${job.title} is closed`}>
+          It’s closed
         </TextButton>
       </div>
       <ErrorNote>{action.error}</ErrorNote>

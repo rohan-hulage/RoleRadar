@@ -45,7 +45,7 @@ class Autopilot:
         if attempt and not self._can_try_again(attempt):
             return attempt.reason
         if match.partial:
-            return f"{match.source} gave only a short extract. Read the posting before you apply."
+            return f"{match.source} gave only a short extract. Check that the job is still open, and read it before you apply."
         if self.form_address(match) is None:
             return "This site has its own way to apply, which the agent cannot use."
         if self.years is not None and match.years_needed is not None and match.years_needed > self.years + YEARS_MARGIN:

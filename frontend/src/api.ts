@@ -113,6 +113,7 @@ export interface JobView {
   recommendation: { resume_name: string; reason: string };
   warnings: string[];
   application: Application | null;
+  closed: boolean;
   your_years: number | null;
 }
 

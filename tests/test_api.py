@@ -151,6 +151,75 @@ def test_a_closed_job_is_not_listed(client, monkeypatch):
     assert set(jobs(client)) == {"Moss"}
 
 
+def lever_job(company, title, number=1, **changes):
+    text = f"Title: {title}\nCompany: {company}\nRequirements:\n- Python and {company}"
+    shared = {"company": company, "title": title, "url": f"https://jobs.lever.co/{company}/{number}", "text": text, "source": "Lever"}
+    return RawJob(**shared | {"place": "Bengaluru"} | changes)
+
+
+def test_a_job_leaves_the_list_when_its_company_no_longer_lists_it(client, monkeypatch):
+    acme, other_acme = lever_job("Acme", "Software Engineer"), lever_job("Acme", "Accountant", 2)
+    unread = lever_job("Bolt", "Software Engineer")
+    found = [acme, other_acme, unread]
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    job_id = jobs(client)["Acme"]["job_id"]
+
+    found[:] = [other_acme]  # Bolt's list could not be read this time, which says nothing about its job.
+    run = search(client)
+    assert set(jobs(client)) == {"Bolt"}
+    assert "Took 1 off your list, because it has closed." in run["summary"]
+    assert [event["job"] for event in run["events"] if event["step"] == "check for closed jobs"] == ["Software Engineer"]
+    assert client.get(f"/api/jobs/{job_id}").json()["closed"] is True
+    assert client.post(f"/api/jobs/{job_id}/form").json()["detail"] == "This job has closed."
+    assert "Took" not in search(client)["summary"]  # Said once.
+
+    found[:] = [acme, other_acme]
+    search(client)
+    assert set(jobs(client)) == {"Acme", "Bolt"}
+
+
+def test_an_alert_job_is_compared_with_the_list_of_its_company(client, monkeypatch):
+    alert = {"source": "LinkedIn", "partial": True, "emailed_on": date.today()}
+    link = "https://www.linkedin.com/jobs/view/123456789{}".format
+    alerts = [
+        lever_job("Acme", "Software Engineer", url=link(1), **alert),
+        lever_job("Bolt", "Sr. Software Engineer", url=link(2), **alert),
+        lever_job("Unknown", "Software Engineer", url=link(3), **alert),
+        lever_job("Cask", "Software Engineer", source="Himalayas"),  # Still given there, so it may be open.
+    ]
+    found = list(alerts)
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    assert set(jobs(client)) == {"Acme", "Bolt", "Unknown", "Cask"}
+    found[:] = [
+        lever_job("Acme", "Accountant"),
+        lever_job("Bolt", "Senior Software Engineer - Payments, Chennai"),
+        lever_job("Cask", "Accountant"),
+    ]
+    search(client)
+    assert set(jobs(client)) == {"Bolt", "Unknown", "Cask"}
+
+
+def test_you_can_say_that_a_job_has_closed(ready):
+    search(ready)
+    listed = jobs(ready)
+    assert ready.post(f"/api/jobs/{listed['Quill']['job_id']}/closed").status_code == 204
+    search(ready)  # Its company still lists it, but you know better.
+    assert set(jobs(ready)) == {"Moss"}
+
+
+def test_old_alert_jobs_are_left_out_by_the_day_the_email_came(client, monkeypatch):
+    day = lambda ago: date.today() - timedelta(days=ago)  # noqa: E731
+    found = [lever_job(name, "Software Engineer", source="LinkedIn", partial=True, emailed_on=day(ago)) for name, ago in (("New", 21), ("Old", 22))]
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    assert set(jobs(client)) == {"New"}
+
+
 def test_applied_and_unwanted_jobs_leave_the_list_for_good(ready):
     search(ready)
     listed = jobs(ready)

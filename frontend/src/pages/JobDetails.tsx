@@ -11,7 +11,7 @@ export function JobDetails() {
   const { data, error, reload } = useApi<JobView>(`/jobs/${id}`);
   if (!data) return <Page title="Job details">{error ? <ErrorNote>{error}</ErrorNote> : <Loading />}</Page>;
   return (
-    <Page title={data.match.title} actions={!data.application && <JobActions job={data.match} onChange={() => navigate("/")} />}>
+    <Page title={data.match.title} actions={!data.application && !data.closed && <JobActions job={data.match} onChange={() => navigate("/")} />}>
       <Contents job={data} onChange={reload} />
     </Page>
   );
@@ -49,7 +49,8 @@ function Contents({ job, onChange }: { job: JobView; onChange: () => void }) {
           You applied on {showDate(job.application.applied_on)}. Status: {words(job.application.state)}.
         </Notice>
       )}
-      {!job.application && job.match.why_yours && (
+      {job.closed && <Notice>This job no longer takes applications, so it is not on your list.</Notice>}
+      {!job.application && !job.closed && job.match.why_yours && (
         <Notice>
           <p>{job.match.why_yours}</p>
           {job.match.form && (

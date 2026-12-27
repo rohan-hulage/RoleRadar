@@ -31,7 +31,8 @@ After that, while the app is open:
 - **Check now** does both at once.
 
 You can change how often in **Settings**. Work missed while the app was closed is done when you open it. If it fails,
-alerts are tried again after an hour, and application news after 6 hours.
+alerts are tried again after an hour, and application news after 6 hours. Without a connection, for example just after the
+Mac wakes up, it first keeps trying for about 30 seconds.
 
 ## One-time setup
 

@@ -25,6 +25,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+CONNECT_TRIES = 7  # With growing waits, about 30 seconds in all. A Mac that just woke up is not online at once.
 MAX_ALERTS = 50
 MAX_UPDATES = 1000
 ALERTS_QUERY = f"from:({' OR '.join(SENDERS)}) -from:{CONFIRMATIONS} newer_than:14d"
@@ -34,6 +35,7 @@ class Gmail:
     def __init__(self, folder: Path, transport: httpx2.BaseTransport | None = None) -> None:
         self._token_file = folder / "gmail_token.json"
         self._client_file = folder / "google_client.json"
+        transport = transport or httpx2.HTTPTransport(retries=CONNECT_TRIES)
         self._http = httpx2.Client(transport=transport, timeout=30, follow_redirects=False)
         self._pending: dict[str, str] | None = None
 
