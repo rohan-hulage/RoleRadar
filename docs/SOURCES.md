@@ -9,6 +9,7 @@ check again before relying on this. This is a reading of the terms, not legal ad
 |---|---|---|
 | [Lever](https://github.com/lever/postings-api) | Published postings are public, and the docs say third parties may scrape them. robots.txt asks for 1 second between requests | Official API, 1 second gap |
 | [Himalayas](https://himalayas.app/api) | Free public API with no key. Its [terms](https://himalayas.app/terms) allow using it as documented. Use its own link unchanged, name it as the source, remove closed jobs | Official API, searched by job title, country and level. Link unchanged, closed jobs removed |
+| [Foundit](https://www.foundit.in/info/terms-of-use), formerly Monster India | Its [robots.txt](https://www.foundit.in/robots.txt) lists an index of all open jobs for programs. Its terms allow personal, non-commercial use, and object to crawling only if it is not for a "bonafide Purpose". **They do not name programs like this one** | Only the index is read, 11 files at most twice a day. Its job pages refuse programs, so they are never opened, and its jobs have no score. Personal use only |
 | [Jobicy](https://jobicy.com/jobs-rss-feed) | Free public API with no key, for remote jobs of the last 7 days. Name Jobicy as the source and keep its own link | Official API, searched by job title. In India, only jobs open to Asia-Pacific or anywhere are kept |
 | [Adzuna](https://developer.adzuna.com/docs/terms_of_service) | Personal job search is allowed with a free key. Full descriptions need a licence, and its label must be shown | Official API, off until you add your key. Only its short extract is used, so its jobs have no score |
 | [Arbeitnow](https://www.arbeitnow.com/terms) | Free public API with no key. Link back to Arbeitnow. Commercial use needs an agreement | Official API, link always shown, personal use only |
@@ -24,8 +25,14 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | [LinkedIn](https://www.linkedin.com/legal/user-agreement) | Its user agreement prohibits scraping. Alert emails instead |
 | [Indeed](https://www.indeed.com/legal) | Its terms prohibit automated access without written permission. Alert emails instead. Indeed has an official [connector](https://docs.indeed.com/mcp) for use inside Claude's own apps, which RoleRadar cannot use |
 | [Cutshort](https://cutshort.io/terms) | Its terms forbid scraping, and its API is only for companies that hire. Alert emails instead |
-| Foundit, Hirist, Instahyre, Wellfound | Their terms forbid robots, are unclear, or could not be read. Alert emails instead |
-| Shine, TimesJobs, Apna, Internshala | Not approved, and the form of their job links was not confirmed, so their alerts are not read either |
+| [Hirist](https://www.hirist.tech/terms), [iimjobs](https://www.iimjobs.com/terms) | Their terms forbid getting around what they use to keep robots out. Alert emails from Hirist instead |
+| [Wellfound](https://wellfound.com/terms) | Its terms forbid automated collection. Alert emails instead |
+| Instahyre | It refuses programs, even for its terms page. Alert emails instead |
+| [Apna](https://apna.co/terms-and-conditions), [Weekday](https://www.weekday.works/terms-of-service-candidates-and-referrers), [Arc](https://arc.dev/terms), [Work at a Startup](https://www.ycombinator.com/legal/) | Their terms forbid robots, or automated access without permission |
+| Internshala, Glassdoor | Their robots.txt blocks AI agents, or their search pages |
+| Shine, TimesJobs | They block automated tools |
+| [National Career Service](https://www.ncs.gov.in) | The Government of India's portal does not forbid it, but on 28 December 2026 its newest jobs were mostly adverts with a phone number as the company's name |
+| Careerjet, Jooble, Talent.com | Their search pages are closed to robots, and their APIs need a partner account |
 | [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Its postings can be read without a key, but its robots.txt disallows robots, so it was not approved |
 | [Remotive](https://remotive.com/terms-of-use) | Its API page invites use, but its Terms of Use prohibit automated access without written permission. Ask them first |
 | Workable | Its public address for a company's jobs refuses most requests after a few, so it is too slow to search many companies |
@@ -81,9 +88,9 @@ company, role, place and experience, and nothing about you.
 
 ## Rules in the code
 
-- Only official JSON APIs at fixed addresses. No web pages are scraped.
-- One request per source per run, at least 1 second apart for the same host. No source is asked again within 45 minutes, and
-  Adzuna, whose free key has a daily limit, within 6 hours.
+- Only official JSON APIs, and Foundit's index for programs, at fixed addresses. No web pages are scraped.
+- One request per source per run, at least 1 second apart for the same host. No source is asked again within 45 minutes,
+  Adzuna, whose free key has a daily limit, within 6 hours, and Foundit, whose index changes once a day, within 12 hours.
 - Greenhouse, Lever and Ashby are asked only for what changed: a board without changes answers with an empty reply.
   Himalayas says its replies are up to an hour old or more, so asking more than hourly would gain nothing.
 - Requests contain no name, email or resume. Himalayas, Jobicy and Adzuna are sent job titles, the country India if you are

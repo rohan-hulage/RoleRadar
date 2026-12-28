@@ -6,6 +6,7 @@ cannot set a score, call a tool or send anything, and its output is checked.
 
 import re
 import unicodedata
+from functools import lru_cache
 
 _AI = (
     r"(?:ai (?:screener|assistant|model|agent|system|recruiter|reader|tool)|llm|language model|chatgpt|claude"
@@ -38,6 +39,7 @@ def _plain(text: str) -> str:
     return unicodedata.normalize("NFKC", visible).replace("’", "'")
 
 
+@lru_cache(maxsize=10_000)  # The lines of a resume are checked each time it is read.
 def is_suspicious(text: str) -> bool:
     return bool(_SUSPICIOUS.search(re.sub(r"\s+", " ", _plain(text))))
 

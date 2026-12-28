@@ -101,8 +101,8 @@ def test_companies_are_remembered_and_looked_up_once_a_month(tmp_path):
 
 def test_sources_need_no_choice_from_you():
     abroad, india = all_sources(["Oslo"], {}), all_sources(["Mumbai"], {"lever": {"Tarn": "tarn"}})
-    assert abroad.himalayas and abroad.jobicy and not abroad.greenhouse
-    assert india.greenhouse and india.lever["Tarn"] == "tarn" and "Paytm" in india.lever
+    assert abroad.himalayas and abroad.jobicy and not abroad.greenhouse and not abroad.foundit
+    assert india.greenhouse and india.foundit and india.lever["Tarn"] == "tarn" and "Paytm" in india.lever
 
 
 def test_companies_come_from_alerts_and_from_general_boards_in_your_country():

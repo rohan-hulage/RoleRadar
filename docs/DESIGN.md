@@ -83,7 +83,9 @@ Whatever you leave empty in Settings comes from the resume: titles from dated jo
 there are no others), the city near your name or in your latest job, and skills with evidence.
 
 The newest jobs come first, by posting date. An alert email does not give that date, so its jobs are placed by the day the
-email came, and the card says so. If the company's own list has the same job, only that one is shown. Jobs with neither date come last. You can also sort by best match, and there jobs from an
+email came, and the card says so. If the company's own list has the same job, only that one is shown.
+Foundit does not give a posting date either, but its job numbers go up with time. The latest day that a job can have been posted
+is shown as "about". Jobs with neither date come last. You can also sort by best match, and there jobs from an
 alert email or Adzuna come last, because without a full description they have no score.
 
 ## Closed jobs
@@ -94,6 +96,7 @@ Every search also looks at the jobs already on your list, and takes closed ones 
 |---|---|
 | Greenhouse, Lever and Ashby | The company's own list, which has every open job, no longer has its link. If the list comes back with the job, so does the job |
 | An alert email, at a company whose own list is read | No open job there has all the words of its title |
+| Foundit | Its index, which has every open job, no longer has it, or the job is over 3 weeks old |
 | Another alert email | It cannot know, because sites such as LinkedIn do not allow programs to read their pages. The job leaves the list 21 days after the email, or when you choose **It's closed** |
 | Himalayas, Jobicy, Remote OK, Arbeitnow, Adzuna | The closing date, if the source gives one. Otherwise after 45 days |
 

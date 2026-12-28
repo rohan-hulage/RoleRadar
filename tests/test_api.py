@@ -239,6 +239,36 @@ def test_the_full_posting_is_shown_instead_of_the_same_job_from_an_alert(client,
     assert [job["source"] for job in client.get("/api/jobs").json()["jobs"]] == ["Lever"]
 
 
+def foundit_job(company, title, number, place="Bengaluru, India"):
+    text = f"Title: {title}\nCompany: {company}\nJob number: {number}"
+    return lever_job(company, title, source="Foundit", url=f"https://www.foundit.in/job/x-{number}", text=text, place=place,
+                     partial=True, posted_on=date.today())  # fmt: skip
+
+
+def test_foundit_jobs_leave_with_its_index_and_never_repeat_an_alert(client, monkeypatch):
+    first, second = foundit_job("Tarn", "Software Engineer", 1), foundit_job("Moss", "Software Engineer", 2)
+    alert = lever_job("Moss", "Software Engineer", source="LinkedIn", url="https://www.linkedin.com/jobs/view/1234567",
+                      text="Title: Software Engineer\nCompany: Moss", partial=True, emailed_on=date.today())  # fmt: skip
+    found = [first, second]
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+
+    def listed():
+        return {(job["company"], job["source"]) for job in client.get("/api/jobs").json()["jobs"]}
+
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    assert listed() == {("Tarn", "Foundit"), ("Moss", "Foundit")}
+    client.app.state.services.score_alert_jobs([alert], lambda: None)
+    wait_until_idle(client)
+    assert listed() == {("Tarn", "Foundit"), ("Moss", "LinkedIn")}
+    found[:] = [second]
+    search(client)
+    assert listed() == {("Moss", "LinkedIn")}
+    found[:] = []  # Its index could not be read, so nothing more is known.
+    search(client)
+    assert listed() == {("Moss", "LinkedIn")}
+
+
 def test_you_can_say_that_a_job_has_closed(ready):
     search(ready)
     listed = jobs(ready)

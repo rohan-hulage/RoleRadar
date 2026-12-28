@@ -251,7 +251,8 @@ function Posted({ job }: { job: Job }) {
     const ago = days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
     return (
       <>
-        {ago} <span className="text-muted">({showDate(job.posted_on)})</span>
+        {job.source === "Foundit" && "About "}
+        {job.source === "Foundit" ? ago.toLowerCase() : ago} <span className="text-muted">({showDate(job.posted_on)})</span>
       </>
     );
   }

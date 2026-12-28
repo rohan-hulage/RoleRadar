@@ -1,6 +1,7 @@
 """What kind of work a job title names, so that a DevOps Engineer job fits someone who wants to be a Cloud Engineer."""
 
 import re
+from functools import lru_cache
 
 # A title that names one of these is that job and nothing else: "Sales Engineer, Cloud" is a sales job.
 _ONLY = {
@@ -50,6 +51,7 @@ _ALSO_CALLED = {
 SAME_KIND = 0.7  # The same kind of work under another name.
 
 
+@lru_cache(maxsize=20_000)  # Many jobs share a title, and each is asked about often.
 def kinds(title: str) -> set[str]:
     """Empty if the title does not say, as in "Consultant"."""
     job = _job_part(title)

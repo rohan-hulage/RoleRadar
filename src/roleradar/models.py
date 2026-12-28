@@ -79,6 +79,7 @@ class SourcesConfig(BaseModel):
     remoteok: bool = False
     himalayas: bool = False
     jobicy: bool = False
+    foundit: bool = False  # Jobs in India.
     # Company name -> board name
     greenhouse: dict[str, str] = {}
     lever: dict[str, str] = {}

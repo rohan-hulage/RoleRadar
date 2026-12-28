@@ -131,9 +131,10 @@ class Workflow:
         """Take jobs off your list that their company no longer lists. `found` is what every source gave just now.
 
         A list that could not be read has no jobs here, so nothing is removed because of it. A job from an alert email,
-        such as LinkedIn's, is compared by title if the company's own list was read. The general job
-        boards are not compared, because they still give the job themselves.
+        such as LinkedIn's, is compared by title if the company's own list was read. Foundit's index has every job of the last
+        weeks. The other job boards are not compared, because they still give the job themselves.
         """
+        index = {job.url for job in found if job.source == "Foundit"}
         links: dict[tuple[str, str], set[str | None]] = {}
         titles: dict[str, list[set[str]]] = {}
         for job in found:
@@ -145,6 +146,8 @@ class Workflow:
             if match.source in COMPANY_LISTS:
                 listed = links.get((match.source, match.company))
                 is_open = None if listed is None else match.url in listed
+            elif match.source == "Foundit" and not match.emailed_on:
+                is_open = match.url in index if index else None
             else:  # The same title, or one that says more, may be the same job.
                 listed = titles.get(match.company.lower()) if match.partial else None
                 is_open = None if listed is None else any(title_words(match.title) <= title for title in listed)
@@ -155,7 +158,8 @@ class Workflow:
                 self._matches.close(match)
                 if match.job_id in on_list:  # Not one that you applied to or hid.
                     removed += 1
-                    report("check for closed jobs", f"{match.company} no longer lists it, so it is off your list.", match.title)
+                    why = "It has left Foundit or is over 3 weeks old" if match.source == "Foundit" else f"{match.company} no longer lists it"
+                    report("check for closed jobs", f"{why}, so it is off your list.", match.title)
         return removed
 
     def score(self, job: RawJob, inputs: JobState, report: Report) -> Match:

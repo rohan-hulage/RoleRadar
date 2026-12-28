@@ -1,10 +1,12 @@
 """Step 1: collect jobs from permitted sources. See docs/SOURCES.md for the terms."""
 
+import hashlib
 import json
 import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -13,7 +15,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from roleradar.models import Preferences, RawJob, SourcesConfig
 from roleradar.places import in_india, names_of
 from roleradar.roles import search_terms
-from roleradar.sources import boards
+from roleradar.sources import boards, foundit
 from roleradar.sources.http import NOT_CHANGED, JobClient, SourceError
 
 _JOBS = TypeAdapter(list[RawJob])
@@ -102,8 +104,9 @@ def collect_jobs(
     config: SourcesConfig, cache_dir: Path, wanted: Preferences | None = None, client: JobClient | None = None
 ) -> Collected:
     """Ask every enabled source. One failing source never stops the others."""
+    wanted = wanted or Preferences()
     by_host: dict[str, list[_Request]] = {}
-    for request in _requests(config, wanted or Preferences()):
+    for request in _requests(config, wanted):
         by_host.setdefault(urlsplit(request.url).netloc, []).append(request)
 
     def ask(requests: list[_Request]) -> list[Collected]:
@@ -111,8 +114,10 @@ def collect_jobs(
         return [_collect_one(request, cache_dir, own_client) for request in requests]
 
     # Different hosts are asked at the same time. Each one still gets one request at a time, with a gap.
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        index = pool.submit(_collect_foundit, wanted, cache_dir, client or JobClient()) if config.foundit else None
         results = [result for group in pool.map(ask, by_host.values()) for result in group]
+        results += [index.result()] if index else []
     return Collected(
         jobs=[job for result in results for job in result.jobs],
         problems=[problem for result in results for problem in result.problems],
@@ -140,6 +145,21 @@ def _collect_one(request: _Request, cache_dir: Path, client: JobClient) -> Colle
     except SourceError as error:
         return Collected(problems=[f"{request.label}: {error}"])
     return Collected(jobs=jobs, problems=[] if jobs or request.may_be_empty else [f"{request.label}: it has no jobs right now."])
+
+
+def _collect_foundit(wanted: Preferences, cache_dir: Path, client: JobClient) -> Collected:
+    """Only the jobs that fit are kept, so other preferences need another look at its index."""
+    looked_for = wanted.model_dump_json(include={"titles", "locations", "only_places", "years"})
+    cache = cache_dir / f"1-Foundit-{hashlib.sha256(looked_for.encode()).hexdigest()[:12]}.json"
+    jobs = _read_cache(cache)
+    if jobs is None or _hours_old(cache) > foundit.FRESH_HOURS:
+        try:
+            jobs = foundit.collect(client, wanted, date.today())
+        except SourceError as error:
+            return Collected(problems=[f"Foundit: {error}"])
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(_JOBS.dump_json(jobs))
+    return Collected(jobs=jobs)
 
 
 def _read(request: _Request, data: object) -> list[RawJob]:

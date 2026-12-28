@@ -2,6 +2,7 @@
 
 import difflib
 import re
+from functools import lru_cache
 
 # Each city with its other common name, because job boards use both.
 _INDIA = [
@@ -48,6 +49,7 @@ def in_india(places: list[str]) -> bool:
 _CITIES = {name.lower(): name for names in [*_INDIA, *_ELSEWHERE] for name in names}
 
 
+@lru_cache(maxsize=1000)  # Asked for every job, and slow.
 def city_name(typed: str) -> str:
     """The right spelling of a city: "Hydrabad" is Hyderabad."""
     close = difflib.get_close_matches(typed.lower(), _CITIES, n=1, cutoff=0.85)

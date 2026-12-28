@@ -78,6 +78,8 @@ You do not choose job sources. The agent has a list to start with, and finds mor
 
 - **Company job boards** on Greenhouse, Lever and Ashby. A built-in list covers companies hiring in India. The agent also
   checks each company it comes across, for example in a job alert, for a job list of its own.
+- **Foundit** (formerly Monster India), from the index of open jobs that it publishes for programs. It gives the title, company
+  and city, but no description, so these jobs have no score.
 - **Job APIs:** Himalayas, Jobicy, Arbeitnow, Remote OK, and Adzuna if you add its key.
 - **Job alert emails** from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. RoleRadar never
   visits or scrapes these sites.

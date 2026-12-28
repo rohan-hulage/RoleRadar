@@ -1,6 +1,7 @@
 """Polite JSON requests: a time limit, a few retries, and a gap between calls to one host."""
 
 import time
+import zlib
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -36,6 +37,23 @@ class JobClient:
 
     def get_json(self, url: str, version: str | None = None) -> tuple[object, str | None]:
         """The reply and its version. With the `version` you already have, the reply is NOT_CHANGED if it is the same."""
+        response = self._get(url, version)
+        return (NOT_CHANGED, version) if response is None else (_parse(response), response.headers.get("ETag"))
+
+    def get_text(self, url: str) -> str:
+        """The reply as text, unpacked if it is a .gz file."""
+        content = self._get(url).content
+        if content[:2] == b"\x1f\x8b":
+            try:
+                content = zlib.decompressobj(zlib.MAX_WBITS | 16).decompress(content, MAX_BYTES + 1)
+            except zlib.error as error:
+                raise SourceError("its reply was damaged.") from error
+        if len(content) > MAX_BYTES:
+            raise SourceError("its reply was too large to use.")
+        return content.decode("utf-8", "replace")
+
+    def _get(self, url: str, version: str | None = None) -> httpx2.Response | None:
+        """None if nothing changed since `version`."""
         problem = ""
         for attempt in range(ATTEMPTS):
             if attempt == 0 and urlsplit(url).netloc == self._last_host:
@@ -50,9 +68,9 @@ class JobClient:
                 problem = "it could not be reached"
             else:
                 if response.status_code == 200:
-                    return _parse(response), response.headers.get("ETag")
+                    return response
                 if response.status_code == 304 and version:
-                    return NOT_CHANGED, version
+                    return None
                 if response.status_code == 404:
                     raise NoSuchBoard("there is no such board. It may have moved.")
                 if response.status_code != 429 and response.status_code < 500:

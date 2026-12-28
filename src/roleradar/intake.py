@@ -63,7 +63,8 @@ def shortlist(jobs: list[RawJob], preferences: Preferences) -> list[RawJob]:
     # Thousands of jobs may be collected, so those tied to another country are dropped before the slower checks.
     # An alert you set up yourself counts as a choice of place, unless you also chose places in Settings.
     jobs = [job for job in jobs if ranks[job_id(job)] is not None or (job.partial and not preferences.only_places)]
-    skills = {job_id(job): len(set(find_skills(job.text)) & set(preferences.skills)) for job in jobs}
+    yours = set(preferences.skills)  # Empty if you chose titles yourself. Then the slow look at each text is not needed.
+    skills = {job_id(job): len(yours.intersection(find_skills(job.text))) if yours else 0 for job in jobs}
 
     def suitable(job: RawJob) -> bool:
         if not preferences.titles or job.title is None or title_match(job.title, preferences) >= MIN_TITLE_MATCH:

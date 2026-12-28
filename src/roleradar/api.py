@@ -47,7 +47,7 @@ from roleradar.models import (
     ScoreCard,
 )
 from roleradar.pay import PayReport, PayReports
-from roleradar.places import city_name, place_rank
+from roleradar.places import cities_in, city_name, place_rank
 from roleradar.profile import from_resumes, with_resume
 from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
@@ -306,12 +306,16 @@ class Services:
             and not gone & {match.job_id, match.url}
         ]
         in_full = {role_key(match.title, match.company) for match in jobs if not match.partial} - {None}
+        in_alerts = {(role_key(match.title, match.company), city(match)) for match in jobs if match.emailed_on}
         return [
             match
             for match in jobs
             if not match.partial
             or started & {match.job_id, match.url}
-            or role_key(match.title, match.company) not in in_full
+            or (
+                role_key(match.title, match.company) not in in_full
+                and (match.emailed_on or (role_key(match.title, match.company), city(match)) not in in_alerts)
+            )
         ]
 
     # ----- Work -----
@@ -391,7 +395,10 @@ class Services:
     def sources_view(self) -> SourcesView:
         sources, found = all_sources(self.preferences().locations, self.companies.found()), self.companies.found()
         return SourcesView(
-            sites=["Himalayas", "Jobicy", "Remote OK", "Arbeitnow", *(["Adzuna"] if adzuna_key() else [])],
+            sites=[
+                *(["Foundit"] if sources.foundit else []), "Himalayas", "Jobicy", "Remote OK", "Arbeitnow",
+                *(["Adzuna"] if adzuna_key() else []),
+            ],  # fmt: skip
             companies=len(sources.greenhouse) + len(sources.lever) + len(sources.ashby),
             found=sorted(name for companies in found.values() for name in companies),
             looked_up=self.companies.looked_up(),
@@ -808,6 +815,10 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
             services.email.problem = str(error)
             return RedirectResponse("/settings#email", 303)
         return RedirectResponse("/applications", 303)
+
+
+def city(match: Match) -> str | None:
+    return next(iter(cities_in(match.place or "")), None)
 
 
 def _is_old(match: Match) -> bool:

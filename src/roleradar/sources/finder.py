@@ -94,9 +94,10 @@ class Companies(Store):
 
 def all_sources(places: list[str], found: dict[str, dict[str, str]]) -> SourcesConfig:
     """Where the agent looks: the general job boards, companies known to hire in your country, and those it found."""
-    known = INDIA if in_india(places) else {}
+    here = in_india(places)
+    known = INDIA if here else {}
     lists = {kind: known.get(kind, {}) | found.get(kind, {}) for kind in _READERS}
-    return SourcesConfig(arbeitnow=True, remoteok=True, himalayas=True, jobicy=True, **lists)
+    return SourcesConfig(arbeitnow=True, remoteok=True, himalayas=True, jobicy=True, foundit=here, **lists)
 
 
 def companies_in(jobs: list[RawJob], places: list[str]) -> set[str]:
