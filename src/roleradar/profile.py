@@ -5,11 +5,10 @@ from calendar import month_name
 from datetime import date
 
 from roleradar.evidence import DATE_RANGE, HEADINGS, find_evidence, find_years, sections
-from roleradar.models import Preferences, Resume, SourcesConfig
-from roleradar.places import cities_in, in_india
+from roleradar.models import Preferences, Resume
+from roleradar.places import cities_in
 from roleradar.safety import suspicious_lines
 from roleradar.skills import find_skills
-from roleradar.sources.companies import INDIA
 
 _ROLE = re.compile(
     r"\b(?:engineer|developer|programmer|architect|analyst|scientist|manager|designer|consultant|administrator"
@@ -47,13 +46,6 @@ def from_resumes(resumes: list[Resume]) -> Preferences:
         skills=_unique(skill for resume in resumes for skill in _shown_skills(resume)),
         years=max((years for r in resumes if (years := find_years(r, date.today()).years) is not None), default=None),
     )
-
-
-def with_default_sources(sources: SourcesConfig, places: list[str]) -> SourcesConfig:
-    """The general job boards, and known companies in your country, unless you chose sources yourself."""
-    if any([sources.arbeitnow, sources.remoteok, sources.himalayas, sources.greenhouse, sources.lever, sources.ashby]):
-        return sources
-    return sources.model_copy(update={"arbeitnow": True, "remoteok": True, "himalayas": True} | (INDIA if in_india(places) else {}))
 
 
 def past_titles(resume: Resume) -> list[str]:

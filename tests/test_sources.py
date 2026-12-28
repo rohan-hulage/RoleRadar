@@ -10,6 +10,7 @@ import pytest
 from roleradar.intake import clean_url
 from roleradar.llm import MockLLM
 from roleradar.models import Preferences, SourcesConfig, WorkMode
+from roleradar.places import place_rank
 from roleradar.sources import collect_jobs
 from roleradar.sources.boards import ashby_url, greenhouse_url, html_to_text
 from roleradar.sources.http import JobClient, SourceError
@@ -277,6 +278,23 @@ def test_himalayas_is_asked_for_your_titles_in_your_country(ask, server):
     assert clean_url(job.url) == HIMALAYAS_JOB["applicationLink"]  # Its terms ask for the link unchanged.
     sent = server.requests[0].url.params
     assert (sent["q"], sent["country"], sent["seniority"]) == ("Cloud Engineer", "IN", "Entry-level,Mid-level")
+
+
+def test_jobicy_is_asked_for_remote_jobs_open_to_your_region(ask, server):
+    job = {
+        "url": "https://jobicy.com/jobs/1-cloud-engineer", "jobTitle": "Cloud &amp; DevOps Engineer", "companyName": "Tarn",
+        "jobGeo": "APAC,  EMEA,  USA", "jobDescription": BODY, "pubDate": "2026-12-28T08:15:36+00:00",
+        "expiryDate": "2027-01-27T23:59:59+00:00", "salaryMin": 80000, "salaryMax": 100000, "salaryCurrency": "AUD",
+        "salaryPeriod": "yearly",
+    }  # fmt: skip
+    server.replies["jobicy.com"] = httpx2.Response(200, json={"jobs": [job, job | {"url": "https://jobicy.com/jobs/2", "jobGeo": "USA"}]})
+    first, second = ask(SourcesConfig(jobicy=True)).jobs[:2]  # The same for each title searched.
+    assert (first.title, first.source, first.url) == ("Cloud & DevOps Engineer", "Jobicy", job["url"])
+    assert "Salary: AUD 80000 - 100000 per year" in first.text and "- Python & Docker" in first.text
+    assert (str(first.posted_on), str(first.closes_on)) == ("2026-12-28", "2027-01-27")
+    assert (place_rank(first.place, ["Mumbai"]), place_rank(second.place, ["Mumbai"])) == (1, None)
+    sent = server.requests[0].url.params
+    assert (sent["tag"], sent["geo"]) == ("Cloud Engineer", "apac")
 
 
 def test_a_search_that_finds_nothing_is_not_a_problem(ask, server):

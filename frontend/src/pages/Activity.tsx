@@ -12,7 +12,7 @@ const STEPS: Record<string, string[]> = {
   form: ["open form", "attach resume", "fill in form", "wait for you"],
 };
 const AGENTS: Record<Agent, string> = {
-  "Job agent": "Finds jobs, scores them against your resume, applies where it can, and fills in forms for you.",
+  "Job agent": "Finds job sources and jobs, scores them against your resume, applies where it can, and fills in forms for you.",
   "Email agent": "Reads job alerts and updates on your applications. It gives the jobs to the job agent. It cannot send or change email.",
 };
 const STATUS = { queued: "Waiting for its turn", running: "Running", done: "Finished", failed: "Failed" };
@@ -108,12 +108,12 @@ function RunView({ id }: { id: string }) {
         {STEPS[run.kind] && <StepList run={run} />}
         {run.status === "done" && (
           <div className="mt-5 flex flex-wrap gap-2">
-            {["search", "alerts", "alert jobs", "import", "apply", "form"].includes(run.kind) && (
+            {["search", "sources", "alerts", "alert jobs", "import", "apply", "form"].includes(run.kind) && (
               <Link to="/" className={buttonStyle()}>
                 See your jobs
               </Link>
             )}
-            {!["search", "alerts", "alert jobs", "import"].includes(run.kind) && (
+            {!["search", "sources", "alerts", "alert jobs", "import"].includes(run.kind) && (
               <Link to="/applications" className={buttonStyle()}>
                 See applied jobs
               </Link>

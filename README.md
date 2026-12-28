@@ -74,8 +74,11 @@ Without Claude, jobs are read with simple rules, so scores are rougher.
 
 ## Where jobs come from
 
-- **Company job boards** on Greenhouse, Lever and Ashby. A built-in list covers companies hiring in India.
-- **Job APIs:** Himalayas, Adzuna (with your key), Arbeitnow and Remote OK.
+You do not choose job sources. The agent has a list to start with, and finds more by itself.
+
+- **Company job boards** on Greenhouse, Lever and Ashby. A built-in list covers companies hiring in India. The agent also
+  checks each company it comes across, for example in a job alert, for a job list of its own.
+- **Job APIs:** Himalayas, Jobicy, Arbeitnow, Remote OK, and Adzuna if you add its key.
 - **Job alert emails** from Naukri, LinkedIn, Indeed, Cutshort, Instahyre, Foundit, Hirist and Wellfound. RoleRadar never
   visits or scrapes these sites.
 
@@ -99,7 +102,9 @@ Without Claude, jobs are read with simple rules, so scores are rougher.
 Your resume, jobs, applications and saved answers stay in `data/` on your computer, which Git ignores. The app has no
 login, so it accepts connections from your computer only. These things leave it:
 
-- **Job searches:** your job titles, country and level, to Himalayas and Adzuna only.
+- **Job searches:** your job titles, country and level, to Himalayas, Jobicy and Adzuna only.
+- **Finding job sources:** names of companies from job alerts and job boards, to Greenhouse, Lever and Ashby. Companies you
+  applied to are not looked up for that reason.
 - **Applications:** your resume, contact details and saved answers, to the company you apply to.
 - **Gmail, if you allow it:** requests to read your own inbox, to Google only.
 - **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. For form questions, also
@@ -119,7 +124,7 @@ npm --prefix frontend run dev           # http://localhost:5180, with the app ru
 |---|---|
 | `src/roleradar/` | The two agents and the web API |
 | `frontend/` | The web pages |
-| `config/` | Scoring weights, and example preferences and sources |
+| `config/` | Scoring weights, and example preferences |
 | `samples/` | Fictional resumes, jobs and alert emails |
 | `tests/` | Tests, which need no keys |
 | `docs/` | Design and setup guides |

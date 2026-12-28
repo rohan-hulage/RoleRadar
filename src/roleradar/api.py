@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from roleradar.activity import FORMS_AT_ONCE, RunLog, Runner
+from roleradar.activity import FORMS_AT_ONCE, NO_NEW_SOURCES, RunLog, Runner
 from roleradar.applicant import YES_OR_NO, Answers, Known
 from roleradar.applications import Application, Applications, Attempt, State, new_id
 from roleradar.apply import PageDidNotOpen, form_address
@@ -32,6 +32,7 @@ from roleradar.intake import still_suits
 from roleradar.llm import LLM, MockLLM, make_form_reader, make_llm, make_pay_finder
 from roleradar.llm.claude_code import find_claude_code
 from roleradar.mail import Gmail, read_alerts, read_update
+from roleradar.mail.alerts import SENDERS
 from roleradar.matches import Matches
 from roleradar.models import (
     JobDetails,
@@ -47,12 +48,19 @@ from roleradar.models import (
 )
 from roleradar.pay import PayReport, PayReports
 from roleradar.places import city_name, place_rank
-from roleradar.profile import from_resumes, with_default_sources, with_resume
+from roleradar.profile import from_resumes, with_resume
 from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
 from roleradar.sources import Collected, adzuna_key
 from roleradar.sources.companies import INDIA
+from roleradar.sources.finder import (
+    COMPANIES_PER_RUN,
+    COMPANY_LISTS,
+    Companies,
+    all_sources,
+    look_up,
+)
 from roleradar.storage import connect
 from roleradar.workflow import (
     KNOWN_ERRORS,
@@ -149,13 +157,23 @@ class ResumeInfo(BaseModel):
     has_file: bool  # False for resumes added before the agent could apply.
 
 
+class SourcesView(BaseModel):
+    """Where the agent looks. It finds these by itself."""
+
+    sites: list[str]
+    companies: int  # Whose own job lists are read.
+    found: list[str]  # Those among them that the agent found by itself.
+    looked_up: int  # Companies it checked for a job list.
+    alerts: list[str]  # Sites whose alert emails it can read.
+
+
 class SettingsView(BaseModel):
     settings: AppSettings
     resumes: list[ResumeInfo]
     from_resume: Preferences  # Used wherever you leave a preference empty.
     llm: str
     looks_up_pay: bool  # Claude Code is installed, or the Claude API is used.
-    adzuna: bool  # Your free key is in .env.
+    sources: SourcesView
 
 
 class AnswersView(BaseModel):
@@ -183,7 +201,7 @@ class Services:
 
     def __init__(self, folder: Path, config_dir: Path) -> None:
         self.folder, self.config_dir = folder, config_dir
-        names = ("jobs.db", "applications.db", "app.db", "app.db", "progress.db", "jobs.db")
+        names = ("jobs.db", "applications.db", "app.db", "app.db", "progress.db", "jobs.db", "jobs.db")
         self._connections = [connect(folder / name) for name in names]
         self.matches = Matches(self._connections[0])
         self.applications = Applications(self._connections[1])
@@ -191,6 +209,7 @@ class Services:
         self.log = RunLog(self._connections[3])
         self.checkpointer = make_checkpointer(self._connections[4])
         self.pay = PayReports(self._connections[5])
+        self.companies = Companies(self._connections[6])
         self.runner = Runner(self.log)
         self.applications.close_attempts()
         self.email = EmailAgent(
@@ -226,7 +245,7 @@ class Services:
         )
 
     def form_address(self, match: Match) -> str | None:
-        boards = INDIA["greenhouse"] | self.app_settings().sources.greenhouse
+        boards = INDIA["greenhouse"] | self.companies.found()["greenhouse"]
         return form_address(match.url, boards, match.company, match.source)
 
     def form_left(self, attempt: Attempt) -> FormLeft | None:
@@ -273,18 +292,26 @@ class Services:
         """Best first. Jobs that fit what you want now, and that you have not applied to or hidden.
 
         Closed ones are left out, and old ones too, because they have often closed. Until then, a form that you started
-        stays until you are done with it.
+        stays until you are done with it. A job from an alert gives way to the same job from the company's own list.
         """
         started = {key for a in self.applications.attempts() if a.by_you for key in (a.job_id, a.url) if key}
         wanted = self.preferences()
         applied, gone = applied_keys(self.applications.all()), self.applications.hidden() | self.matches.closed()
-        return [
+        jobs = [
             match
             for match in self.matches.all()
             if (started & {match.job_id, match.url} or (not _is_old(match) and still_suits(match, wanted)))
             and not (match.closes_on and match.closes_on < date.today())
             and not applied & {match.job_id, match.url, role_key(match.title, match.company)}
             and not gone & {match.job_id, match.url}
+        ]
+        in_full = {role_key(match.title, match.company) for match in jobs if not match.partial} - {None}
+        return [
+            match
+            for match in jobs
+            if not match.partial
+            or started & {match.job_id, match.url}
+            or role_key(match.title, match.company) not in in_full
         ]
 
     # ----- Work -----
@@ -326,15 +353,50 @@ class Services:
         """Score the jobs that `find` gives, or those of every source. Says what was done, and if nothing is left to do."""
         settings = self.app_settings()
         inputs = job_inputs(settings, self.settings.resumes())
-        sources = with_default_sources(settings.sources, inputs["preferences"].locations)
+        sources = all_sources(inputs["preferences"].locations, self.companies.found())
         on_list = None if find else {match.job_id for match in self.open_jobs()}
         find = find or (lambda: find_jobs(sources, inputs["preferences"], self.folder))
-        summary = self.workflow().search(find, sources.jobs_per_search, inputs, report, on_list)
+        summary = self.workflow().search(find, settings.jobs_per_search, inputs, report, on_list)
         if summary.problems and not summary.found:
             raise WorkflowError("No source could be used. " + " ".join(summary.problems))
+        self.companies.meet(sorted(summary.companies))
+        self.start_finding()
         self.start_applying()  # In its own run, at the same time as the salaries below.
         done = f"{summary.describe()}{self.look_up_pay(settings.pay_lookups, report)}"
         return done, not (summary.failures or summary.left_for_later)
+
+    def start_finding(self) -> Run | None:
+        """Look for the job lists of companies that the agent came across. None if there is nothing to look up."""
+        self.companies.meet(match.company for match in self.matches.all() if match.source not in COMPANY_LISTS)
+        if not self.companies.to_look_up(date.today(), 1):
+            return None
+
+        def work(report: Report) -> tuple[str, str | None]:
+            names = self.companies.to_look_up(date.today(), COMPANIES_PER_RUN)
+            report("look for job lists", f"Checking {len(names)} companies: {', '.join(names)}.")
+            result = look_up(names, self.preferences().locations, self._stopping.is_set)
+            if names and not result and not self._stopping.is_set():
+                raise WorkflowError("The job boards could not be reached. The agent tries again after the next search.")
+            new = [name for name, board in result.items() if self.companies.save(name, board, date.today())]
+            for name in new:
+                board = result[name]
+                report("new job source", f"{name} lists {board.jobs} jobs itself, on {board.kind.capitalize()}.")
+            if not new:
+                return NO_NEW_SOURCES, None
+            self.start_search("Read the new job sources")
+            return f"Found {len(new)} new job source{'' if len(new) == 1 else 's'}: {', '.join(new)}.", None
+
+        return self.runner.start("sources", "Look for new job sources", work)
+
+    def sources_view(self) -> SourcesView:
+        sources, found = all_sources(self.preferences().locations, self.companies.found()), self.companies.found()
+        return SourcesView(
+            sites=["Himalayas", "Jobicy", "Remote OK", "Arbeitnow", *(["Adzuna"] if adzuna_key() else [])],
+            companies=len(sources.greenhouse) + len(sources.lever) + len(sources.ashby),
+            found=sorted(name for companies in found.values() for name in companies),
+            looked_up=self.companies.looked_up(),
+            alerts=sorted(set(SENDERS.values())),
+        )
 
     def look_up_pay(self, limit: int, report: Report) -> str:
         """For your best jobs first, because the number of web searches is limited."""
@@ -670,7 +732,7 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
             from_resume=from_resumes(resumes),
             llm=_provider(),
             looks_up_pay=_provider() == "anthropic" or find_claude_code() is not None,
-            adzuna=adzuna_key() is not None,
+            sources=services.sources_view(),
         )
 
     @app.put("/api/settings")
@@ -678,9 +740,7 @@ def _add_settings_routes(app: FastAPI, services: Services) -> None:
         before = services.app_settings()
         # Only your answer to the permission question changes that setting, not a page opened before it.
         services.settings.save(changed.model_copy(update={"ask_for_email": before.ask_for_email}))
-        looks_for_others = (before.preferences, before.scoring, before.sources) != (
-            changed.preferences, changed.scoring, changed.sources,
-        )  # fmt: skip
+        looks_for_others = (before.preferences, before.scoring) != (changed.preferences, changed.scoring)
         if looks_for_others:
             services.applications.forget_seen_alerts()
         if looks_for_others and services.settings.resumes():

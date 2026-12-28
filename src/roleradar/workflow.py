@@ -36,10 +36,10 @@ from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
 from roleradar.resume import ResumeError
 from roleradar.sources import Collected, collect_jobs
+from roleradar.sources.finder import COMPANY_LISTS, companies_in
 from roleradar.sources.http import SourceError
 
 MAX_FAILURES_IN_A_ROW = 3
-COMPANY_LISTS = {"Greenhouse", "Lever", "Ashby"}  # These give every open job of a company. Other sources give some.
 OPEN_IN_CHROME = "The form is open in Chrome. What you type there is saved."
 _LEFT = {"questions", "options", "long"}  # What a form still needs.
 
@@ -64,6 +64,7 @@ class SearchSummary(BaseModel):
     left_for_later: int
     scored: int = 0
     closed: int = 0
+    companies: set[str] = set()  # Their own job lists may not be known yet.
     failures: list[str] = []
     problems: list[str] = []
 
@@ -107,6 +108,7 @@ class Workflow:
             to_score=len(result["new_jobs"]),
             left_for_later=result["left_for_later"],
             problems=result["problems"],
+            companies=companies_in(result["collected"], inputs["preferences"].locations),
             closed=0 if on_list is None else self.remove_closed(result["collected"], on_list, report),
         )
         failed_in_a_row = 0

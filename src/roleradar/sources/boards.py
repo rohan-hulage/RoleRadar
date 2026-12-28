@@ -14,6 +14,7 @@ from roleradar.models import RawJob
 
 ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
 REMOTEOK_URL = "https://remoteok.com/api"
+JOBICY_URL = "https://jobicy.com/api/jobs"
 HIMALAYAS_URL = "https://himalayas.app/jobs/api/search"
 ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/in/search/1"
 _LEVELS = [(1.5, "Entry-level"), (6, "Entry-level,Mid-level"), (99, "Mid-level,Senior")]  # Up to so many years.
@@ -21,6 +22,11 @@ _LEVELS = [(1.5, "Entry-level"), (6, "Entry-level,Mid-level"), (99, "Mid-level,S
 
 def greenhouse_url(board: str) -> str:
     return f"https://boards-api.greenhouse.io/v1/boards/{quote(board, safe='')}/jobs?content=true"
+
+
+def greenhouse_about_url(board: str) -> str:
+    """The name of the company."""
+    return f"https://boards-api.greenhouse.io/v1/boards/{quote(board, safe='')}"
 
 
 def lever_url(board: str) -> str:
@@ -59,6 +65,42 @@ def read_himalayas(data) -> list[RawJob]:
 
 
 _HIMALAYAS_PERIODS = {"annual": "year", "monthly": "month", "hourly": "hour"}
+
+
+def jobicy_url(words: str, india: bool) -> str:
+    asked = {"count": 100, "tag": words, "geo": "apac" if india else None}  # It has no list for India alone.
+    return f"{JOBICY_URL}?{urlencode({name: value for name, value in asked.items() if value})}"
+
+
+def read_jobicy(data) -> list[RawJob]:
+    """Remote jobs of the last 7 days. Its rules ask to name Jobicy and to keep its own link."""
+    return [
+        labelled_job(
+            source="Jobicy",
+            url=job["url"],
+            title=html.unescape(job["jobTitle"]),
+            company=html.unescape(job["companyName"]),
+            places=[_regions(job.get("jobGeo") or "")],
+            mode="Remote",
+            salary=_salary(
+                _number(job.get("salaryMin")), _number(job.get("salaryMax")), job.get("salaryCurrency"),
+                _PERIODS.get(job.get("salaryPeriod")),
+            ),
+            closes=job.get("expiryDate"),
+            posted=job.get("pubDate"),
+            body=html_to_text(job["jobDescription"]),
+        )
+        for job in data["jobs"]
+    ]  # fmt: skip
+
+
+_PERIODS = {"yearly": "year", "monthly": "month", "hourly": "hour"}
+
+
+def _regions(text: str) -> str:
+    """ "APAC,  EMEA,  USA" is open to India too, so APAC is named and the rest are counted."""
+    names = [_one_line(name) for name in text.split(",")]
+    return f"APAC and {len(names) - 1} other regions" if "APAC" in names and len(names) > 1 else ", ".join(names)
 
 
 def _countries(names: list[str]) -> str:

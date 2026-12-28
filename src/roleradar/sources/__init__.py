@@ -58,7 +58,7 @@ def _requests(config: SourcesConfig, wanted: Preferences) -> list[_Request]:
                 )
             )
     # General boards come last, so a company's own posting wins over a repost of it.
-    # The two that can be searched are sent job titles, a country and a level. Nothing else about you is sent.
+    # Those that can be searched are sent job titles, a country and a level. Nothing else about you is sent.
     terms = search_terms(wanted.titles)
     india = in_india([name for place in wanted.locations for name in names_of(place)])
     if config.himalayas:
@@ -72,6 +72,13 @@ def _requests(config: SourcesConfig, wanted: Preferences) -> list[_Request]:
                         may_be_empty=True,
                     )
                 )
+    if config.jobicy:
+        for term in terms:
+            requests.append(
+                _Request(
+                    label=f"Jobicy ({term})", url=boards.jobicy_url(term, india), read=boards.read_jobicy, may_be_empty=True
+                )
+            )
     if india and (key := adzuna_key()):
         for term in terms:
             requests.append(

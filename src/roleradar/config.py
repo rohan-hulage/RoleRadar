@@ -6,14 +6,14 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from roleradar.models import Preferences, ScoringConfig, SourcesConfig
+from roleradar.models import Preferences, ScoringConfig
 
 
 class ConfigError(Exception):
     """A settings file is missing or invalid."""
 
 
-def _load[T: (Preferences, ScoringConfig, SourcesConfig)](path: Path, model: type[T]) -> T:
+def _load[T: (Preferences, ScoringConfig)](path: Path, model: type[T]) -> T:
     try:
         return model.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError as error:
@@ -31,10 +31,6 @@ def load_scoring(path: Path) -> ScoringConfig:
 
 def load_preferences(path: Path) -> Preferences:
     return _load(path, Preferences)
-
-
-def load_sources(path: Path) -> SourcesConfig:
-    return _load(path, SourcesConfig)
 
 
 def data_dir() -> Path:

@@ -133,7 +133,6 @@ export interface Run {
 export const isActive = (run: Run) => run.status === "queued" || run.status === "running";
 
 export const WORK_MODES = ["remote", "hybrid", "onsite"] as const;
-export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
 export type Every = "hour" | "day" | "week" | "never";
 export interface EmailView {
   state: "not set up" | "ready" | "connected";
@@ -157,12 +156,7 @@ export interface Settings {
     currency: string;
   };
   scoring: { weights: Record<string, number>; rules: Record<string, number> };
-  sources: {
-    jobs_per_search: number;
-    arbeitnow: boolean;
-    remoteok: boolean;
-    himalayas: boolean;
-  } & Record<(typeof BOARDS)[number], Record<string, string>>;
+  jobs_per_search: number;
   search_every: Every;
   alerts_every: Every;
   updates_every: "week" | "never";
@@ -178,7 +172,8 @@ export interface SettingsView {
   from_resume: { titles: string[]; locations: string[]; skills: string[] };
   llm: string;
   looks_up_pay: boolean;
-  adzuna: boolean;
+  /** Where the agent looks. It finds these by itself. */
+  sources: { sites: string[]; companies: number; found: string[]; looked_up: number; alerts: string[] };
 }
 export interface AnswersView {
   details: Record<string, string | null>;

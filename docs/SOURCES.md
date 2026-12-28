@@ -1,6 +1,6 @@
 # Job sources and their terms
 
-Checked on 25 December 2026 by reading each source's own pages. Terms change, so
+Checked on 25 and 28 December 2026 by reading each source's own pages. Terms change, so
 check again before relying on this. This is a reading of the terms, not legal advice.
 
 ## Used
@@ -9,6 +9,7 @@ check again before relying on this. This is a reading of the terms, not legal ad
 |---|---|---|
 | [Lever](https://github.com/lever/postings-api) | Published postings are public, and the docs say third parties may scrape them. robots.txt asks for 1 second between requests | Official API, 1 second gap |
 | [Himalayas](https://himalayas.app/api) | Free public API with no key. Its [terms](https://himalayas.app/terms) allow using it as documented. Use its own link unchanged, name it as the source, remove closed jobs | Official API, searched by job title, country and level. Link unchanged, closed jobs removed |
+| [Jobicy](https://jobicy.com/jobs-rss-feed) | Free public API with no key, for remote jobs of the last 7 days. Name Jobicy as the source and keep its own link | Official API, searched by job title. In India, only jobs open to Asia-Pacific or anywhere are kept |
 | [Adzuna](https://developer.adzuna.com/docs/terms_of_service) | Personal job search is allowed with a free key. Full descriptions need a licence, and its label must be shown | Official API, off until you add your key. Only its short extract is used, so its jobs have no score |
 | [Arbeitnow](https://www.arbeitnow.com/terms) | Free public API with no key. Link back to Arbeitnow. Commercial use needs an agreement | Official API, link always shown, personal use only |
 | [Remote OK](https://remoteok.com/legal) | API use needs a link back and a mention of Remote OK as the source. No logo use | Official API, source and link always shown |
@@ -27,7 +28,11 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | Shine, TimesJobs, Apna, Internshala | Not approved, and the form of their job links was not confirmed, so their alerts are not read either |
 | [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Its postings can be read without a key, but its robots.txt disallows robots, so it was not approved |
 | [Remotive](https://remotive.com/terms-of-use) | Its API page invites use, but its Terms of Use prohibit automated access without written permission. Ask them first |
-| The Muse | Its terms could not be read automatically, so it was not approved |
+| Workable | Its public address for a company's jobs refuses most requests after a few, so it is too slow to search many companies |
+| Recruitee | From 10 February 2027 each company's own key is needed |
+| We Work Remotely | Its terms forbid storing its jobs |
+| Rippling, Personio | No description in the list of jobs, or almost no jobs in India |
+| The Muse, Working Nomads | Their terms could not be read automatically, so they were not approved |
 
 Alert emails are explained in [EMAIL.md](EMAIL.md). If you apply on one of these sites, add the job on the Applied page.
 
@@ -47,10 +52,18 @@ Adzuna collects jobs from many Indian sites, so it adds the most jobs in your ow
 
 This source was tested only with made-up replies in the form that Adzuna documents, because it needs your key.
 
-## Companies searched by default
+## How the agent finds sources
 
-If your resume shows a city in India, the companies in `sources/companies.py` are searched. Each had jobs
-in India on 25 December 2026. Choosing any source in Settings replaces the default.
+You never choose sources. The agent searches all of those above, and company job lists from two places:
+
+- **A list to start with.** If your resume shows a city in India, the companies in `sources/companies.py` are searched. Each had
+  jobs in India when it was added.
+- **Companies it comes across** in job alerts and general job boards. It makes a likely address from the company's name, such as
+  `sigmoid` for Sigmoid Labs Pvt Ltd, and asks Greenhouse, Lever and Ashby whether it exists. Most companies have none there.
+
+A list is used only if it is that company's. Greenhouse says whose it is. On Lever and Ashby at least half of the jobs must name
+the company. It must also have a job in your country. At most 25 companies are checked after a search, one request a second to each
+of the three, and again after 30 days. Only the company's name is sent.
 
 ## Application forms
 
@@ -73,7 +86,7 @@ company, role, place and experience, and nothing about you.
   Adzuna, whose free key has a daily limit, within 6 hours.
 - Greenhouse, Lever and Ashby are asked only for what changed: a board without changes answers with an empty reply.
   Himalayas says its replies are up to an hour old or more, so asking more than hourly would gain nothing.
-- Requests contain no name, email or resume. Himalayas and Adzuna are sent job titles, the country India if you are
+- Requests contain no name, email or resume. Himalayas, Jobicy and Adzuna are sent job titles, the country India if you are
   there, and a level such as "Mid-level". No other source is sent anything about you.
 - Remote OK adds a line to each job that contains your own IP address in encoded
   form. It is removed before anything is stored or sent to an LLM. That line also

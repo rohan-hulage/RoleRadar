@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useState } from "react";
-import { type AnswersView, api, BOARDS, type Every, type Settings as Data, type SettingsView, WORK_MODES } from "../api";
+import { type AnswersView, api, type Every, type Settings as Data, type SettingsView, WORK_MODES } from "../api";
 import { EmailSettings } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Button, Empty, ErrorNote, Loading, Notice, Page, plural, Section, words } from "../ui";
@@ -22,10 +22,32 @@ export function Settings() {
           <Resumes resumes={data.resumes} onChange={reload} />
           <Details key={data.resumes.map((resume) => resume.name).join()} />
           <EmailSettings />
-          <Form saved={data.settings} fromResume={data.from_resume} adzuna={data.adzuna} onSaved={reload} />
+          <Sources sources={data.sources} />
+          <Form saved={data.settings} fromResume={data.from_resume} onSaved={reload} />
         </>
       )}
     </Page>
+  );
+}
+
+/** Only to look at. The agent finds these by itself. */
+function Sources({ sources }: { sources: SettingsView["sources"] }) {
+  const { sites, companies, found, looked_up, alerts } = sources;
+  return (
+    <Section title="Where the agent looks" note="It finds job sources by itself, and there is nothing for you to set up. It checks every company it comes across for a job list of its own.">
+      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[10rem_1fr] sm:gap-y-3">
+        <dt className="text-muted">Job sites</dt>
+        <dd className="mb-3 sm:mb-0">{sites.join(", ")}</dd>
+        <dt className="text-muted">Companies’ own job lists</dt>
+        <dd className="mb-3 sm:mb-0">
+          {companies} companies
+          {looked_up > 0 && `. It checked ${looked_up} more and found ${found.length || "none"}`}
+          {found.length > 0 && <>: {found.join(", ")}</>}.
+        </dd>
+        <dt className="text-muted">Job alert emails</dt>
+        <dd>{alerts.join(", ")}. Read when they arrive, if the email agent may read your email.</dd>
+      </dl>
+    </Section>
   );
 }
 
@@ -141,12 +163,12 @@ function Details() {
   );
 }
 
-function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adzuna: boolean; onSaved: () => void }) {
-  const { saved, fromResume, adzuna, onSaved } = props;
+function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; onSaved: () => void }) {
+  const { saved, fromResume, onSaved } = props;
   const [settings, setSettings] = useState(saved);
   const [justSaved, setJustSaved] = useState(false);
   const { busy, error, run } = useAction();
-  const { preferences, scoring, sources } = settings;
+  const { preferences, scoring } = settings;
   const total = Object.values(scoring.weights).reduce((sum, weight) => sum + weight, 0);
   const totalIsRight = Math.abs(total - 100) < 0.01;
 
@@ -155,7 +177,6 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
     setSettings({ ...settings, ...changes });
   };
   const prefer = (changes: Partial<Data["preferences"]>) => change({ preferences: { ...preferences, ...changes } });
-  const source = (changes: Partial<Data["sources"]>) => change({ sources: { ...sources, ...changes } });
 
   return (
     <form
@@ -229,6 +250,13 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
             max={100}
             value={settings.pay_lookups}
             onChange={(pay_lookups) => change({ pay_lookups })}
+          />
+          <Count
+            label="Most jobs to add in one search"
+            min={1}
+            max={300}
+            value={settings.jobs_per_search}
+            onChange={(jobs_per_search) => change({ jobs_per_search })}
           />
         </div>
         <p className="mt-2 max-w-prose text-sm text-muted">
@@ -322,40 +350,13 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; adz
         </p>
       </Section>
 
-      <Section title="Job sources" note="With nothing chosen, the agent searches Himalayas, Arbeitnow, Remote OK and, if you are in India, 67 companies hiring there. Choosing any replaces that list.">
-        <div className="flex flex-wrap gap-x-6 gap-y-3">
-          <Check label="Himalayas (remote jobs, searched by title)" checked={sources.himalayas} onChange={(himalayas) => source({ himalayas })} />
-          <Check label="Arbeitnow (mostly Europe)" checked={sources.arbeitnow} onChange={(arbeitnow) => source({ arbeitnow })} />
-          <Check label="Remote OK (remote jobs)" checked={sources.remoteok} onChange={(remoteok) => source({ remoteok })} />
-        </div>
-        <p className="mt-3 max-w-prose text-sm text-muted">
-          {adzuna
-            ? "Adzuna is on. It is searched for jobs in India."
-            : "Adzuna, a job search engine that covers India, is off until you add its free key. See docs/SOURCES.md."}
-        </p>
-        <div className="mt-5 space-y-5">
-          {BOARDS.map((board) => (
-            <Companies key={board} board={board} companies={sources[board]} onChange={(list) => source({ [board]: list })} />
-          ))}
-          <div className="max-w-56">
-            <Count
-              label="Most jobs to add in one search"
-              min={1}
-              max={300}
-              value={sources.jobs_per_search}
-              onChange={(jobs_per_search) => source({ jobs_per_search })}
-            />
-          </div>
-        </div>
-      </Section>
-
       <ErrorNote>{error}</ErrorNote>
       <div className="flex flex-wrap items-center gap-4">
         <Button kind="main" type="submit" disabled={busy || !totalIsRight}>
           Save settings
         </Button>
         <p aria-live="polite" className="text-sm text-muted">
-          {justSaved && "Saved. If your preferences or sources changed, the agent is now looking for jobs that fit."}
+          {justSaved && "Saved. If your preferences changed, the agent is now looking for jobs that fit."}
         </p>
       </div>
     </form>
@@ -389,68 +390,6 @@ function Count(props: { label: string; min?: number; max: number; value: number;
         className="field"
       />
     </Field>
-  );
-}
-
-const PLACES = {
-  greenhouse: "job-boards.greenhouse.io/BOARD",
-  lever: "jobs.lever.co/BOARD",
-  ashby: "jobs.ashbyhq.com/BOARD",
-};
-
-function Companies(props: {
-  board: (typeof BOARDS)[number];
-  companies: Record<string, string>;
-  onChange: (companies: Record<string, string>) => void;
-}) {
-  const { board, companies, onChange } = props;
-  const [name, setName] = useState("");
-  const [id, setId] = useState("");
-  const add = () => {
-    onChange({ ...companies, [name.trim()]: id.trim() });
-    setName("");
-    setId("");
-  };
-  return (
-    <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">
-        Companies on <span className="capitalize">{board}</span>
-      </legend>
-      <ul className="flex flex-wrap gap-2">
-        {Object.entries(companies).map(([company, boardName]) => (
-          <li key={company} className="flex items-center gap-2 rounded-md border border-line px-2 py-1 text-sm">
-            {company} <span className="text-muted">{boardName}</span>
-            <button
-              type="button"
-              aria-label={`Remove ${company}`}
-              onClick={() => onChange(Object.fromEntries(Object.entries(companies).filter(([key]) => key !== company)))}
-              className="px-1 text-muted hover:text-ink"
-            >
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
-      <div className="flex flex-wrap gap-2 text-sm">
-        <input
-          aria-label={`Company name on ${board}`}
-          placeholder="Company name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="field sm:w-48"
-        />
-        <input
-          aria-label={`Board name on ${board}`}
-          placeholder={PLACES[board]}
-          value={id}
-          onChange={(e) => setId(e.target.value)}
-          className="field sm:w-72"
-        />
-        <Button disabled={!name.trim() || !id.trim()} onClick={add}>
-          Add
-        </Button>
-      </div>
-    </fieldset>
   );
 }
 

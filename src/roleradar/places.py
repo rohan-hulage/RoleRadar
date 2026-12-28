@@ -28,7 +28,7 @@ _STATES = {
 }  # fmt: skip
 # Words that do not tie a job to another country.
 _OPEN = {"remote", "hybrid", "onsite", "on", "site", "office", "in", "or", "and", "worldwide", "anywhere", "global",
-         "globally", "apac", "asia", "work", "from", "home", "multiple", "locations"}  # fmt: skip
+         "globally", "apac", "asia", "work", "from", "home", "multiple", "locations", "other", "regions"}  # fmt: skip
 
 
 def cities_in(text: str) -> list[str]:

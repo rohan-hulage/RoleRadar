@@ -73,10 +73,12 @@ class Preferences(BaseModel):
 
 
 class SourcesConfig(BaseModel):
-    jobs_per_search: int = Field(default=100, ge=1, le=300)
+    """Where to look for jobs. The agent fills this in by itself. See sources/finder.py."""
+
     arbeitnow: bool = False
     remoteok: bool = False
     himalayas: bool = False
+    jobicy: bool = False
     # Company name -> board name
     greenhouse: dict[str, str] = {}
     lever: dict[str, str] = {}
@@ -255,7 +257,7 @@ class Run(BaseModel):
     """One piece of agent work, shown on the activity screen."""
 
     run_id: str
-    kind: str  # search, import, alert jobs, apply or form. For the email agent: alerts, updates or email.
+    kind: str  # search, import, alert jobs, sources, apply or form. For the email agent: alerts, updates or email.
     title: str
     status: Literal["queued", "running", "done", "failed"]
     summary: str = ""

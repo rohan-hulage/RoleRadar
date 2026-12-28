@@ -3,8 +3,8 @@
 import pytest
 
 from roleradar.intake import shortlist
-from roleradar.models import Preferences, RawJob, Resume, SourcesConfig
-from roleradar.profile import from_resumes, with_default_sources, with_resume
+from roleradar.models import Preferences, RawJob, Resume
+from roleradar.profile import from_resumes, with_resume
 
 
 def resume(*experience, header=("Asha Rao", "Bangalore, India | asha@example.com")):
@@ -40,11 +40,6 @@ def test_your_own_preferences_win():
     mine = Preferences(titles=["Designer"], locations=["Delhi"])
     used = with_resume(mine, [resume("Software Engineer, Acme, 2023 - Present")])
     assert (used.titles, used.locations, used.skills) == (["Designer"], ["Delhi"], [])
-
-
-def test_sources_are_on_unless_you_chose_some():
-    assert with_default_sources(SourcesConfig(), []).arbeitnow and with_default_sources(SourcesConfig(), ["Pune"]).lever
-    assert not with_default_sources(SourcesConfig(lever={"A": "a"}), ["Pune"]).arbeitnow
 
 
 def test_skills_bring_in_other_titles_and_decide_the_order():

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from roleradar import workflow
+from roleradar import api, workflow
 from roleradar.activity import RunLog, Runner
 from roleradar.api import create_app
 from roleradar.applications import Applications
@@ -20,6 +20,7 @@ from roleradar.models import Question, RawJob, Run
 from roleradar.pay import PayReport
 from roleradar.schedule import is_due
 from roleradar.sources import Collected
+from roleradar.sources.finder import Board
 from roleradar.storage import connect
 from tests.conftest import ROOT, sample_job
 from tests.test_mail import PASSED, FakeGoogle
@@ -37,6 +38,7 @@ def client(tmp_path, monkeypatch):
     config = tmp_path / "config"
     config.mkdir()
     (config / "scoring.toml").write_text((ROOT / "config/scoring.toml").read_text())
+    monkeypatch.setattr(api, "look_up", lambda names, *_: {name: None for name in names})
     # No test may open Chrome or reach a real form by accident.
     def no_chrome(*_, **__):
         raise ChromeMissing("No Chrome in this test.")
@@ -201,6 +203,40 @@ def test_an_alert_job_is_compared_with_the_list_of_its_company(client, monkeypat
     ]
     search(client)
     assert set(jobs(client)) == {"Bolt", "Unknown", "Cask"}
+
+
+def test_the_agent_finds_new_job_sources_by_itself(client, monkeypatch):
+    alert = lever_job("Tarn", "Software Engineer", url="https://www.linkedin.com/jobs/view/1234567", source="LinkedIn", partial=True)
+    asked, own = [], lever_job("Tarn", "Python Developer")
+
+    def collect(sources, *_):
+        asked.append(sources.lever.get("Tarn"))
+        return Collected(jobs=[alert, own] if asked[-1] else [alert])
+
+    monkeypatch.setattr(workflow, "collect_jobs", collect)
+    monkeypatch.setattr(api, "look_up", lambda names, *_: {name: Board(kind="lever", name="tarn", jobs=1) for name in names})
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    found = latest(client, "sources")
+    assert (found["agent"], found["summary"]) == ("Job agent", "Found 1 new job source: Tarn.")
+    assert latest(client, "search")["title"] == "Read the new job sources"
+    assert asked == [None, "tarn"]  # It was read at once, and the search after it had nothing new to look up.
+    assert {job["source"] for job in client.get("/api/jobs").json()["jobs"]} == {"Lever"}  # The full posting replaces the alert.
+    view = client.get("/api/settings").json()["sources"]
+    assert (view["found"], view["looked_up"]) == (["Tarn"], 1) and "Jobicy" in view["sites"] and "Naukri" in view["alerts"]
+
+
+def test_the_full_posting_is_shown_instead_of_the_same_job_from_an_alert(client, monkeypatch):
+    alert = lever_job("Tarn", "Software Engineer", url="https://www.linkedin.com/jobs/view/1234567", source="LinkedIn", partial=True,
+                      text="Title: Software Engineer\nCompany: Tarn")  # fmt: skip
+    found = [alert]
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    assert jobs(client)["Tarn"]["source"] == "LinkedIn"
+    found[:] = [lever_job("Tarn", "Software Engineer")]  # Its own list is known now, and still has the job.
+    search(client)
+    assert [job["source"] for job in client.get("/api/jobs").json()["jobs"]] == ["Lever"]
 
 
 def test_you_can_say_that_a_job_has_closed(ready):
@@ -620,9 +656,11 @@ def test_settings_saved_by_an_older_version_still_load(tmp_path, client):
         del old[name]
     old["submit_alone"] = False
     old["updates_every"] = "day"  # No longer offered: email is read once a week at most.
-    old["sources"]["max_jobs_per_run"] = 20
+    del old["jobs_per_search"]
+    old["sources"] = {"jobs_per_search": 40, "arbeitnow": True, "lever": {"Tarn": "tarn"}}  # Chosen by hand then.
     new = client.put("/api/settings", json=old).json()["settings"]
-    assert (new["sources"]["jobs_per_search"], new["updates_every"], new["alerts_every"]) == (100, "week", "hour")
+    assert (new["jobs_per_search"], new["updates_every"], new["alerts_every"]) == (40, "week", "hour")
+    assert "sources" not in new
     old["updates_every"] = "never"  # This was for alerts too, so your email stays closed.
     assert client.put("/api/settings", json=old).json()["settings"]["alerts_every"] == "never"
 

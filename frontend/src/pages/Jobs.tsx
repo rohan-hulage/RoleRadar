@@ -7,6 +7,7 @@ import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page
 
 const WORKING: Record<string, string> = {
   search: "The job agent is looking for jobs.",
+  sources: "The job agent is looking for new job sources.",
   "alert jobs": "The job agent is scoring the jobs from your alerts.",
   apply: "The job agent is applying to jobs.",
   alerts: "The email agent is reading your job alerts.",

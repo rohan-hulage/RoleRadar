@@ -11,6 +11,7 @@ from roleradar.storage import Store
 from roleradar.workflow import KNOWN_ERRORS, Report
 
 NO_NEW_ALERTS = "No new job alert emails."
+NO_NEW_SOURCES = "No new job sources this time."
 FORMS_AT_ONCE = 3  # Windows that wait for you.
 
 # The work reports each step, then returns a summary and the job it was about, if any.
@@ -40,8 +41,8 @@ class RunLog(Store):
     def recent(self, limit: int = 20) -> list[Run]:
         """Latest first. Of the hourly work that found nothing, only the last one of each kind is worth showing."""
         found_nothing = (
-            "kind IN ('search', 'alerts', 'alert jobs') AND status = 'done'"
-            f" AND (summary LIKE 'Looked at % jobs and added 0 for you.%' OR summary = '{NO_NEW_ALERTS}')"
+            "kind IN ('search', 'alerts', 'alert jobs', 'sources') AND status = 'done'"
+            f" AND (summary LIKE 'Looked at % jobs and added 0 for you.%' OR summary IN ('{NO_NEW_ALERTS}', '{NO_NEW_SOURCES}'))"
         )
         rows = self._run(
             f"SELECT * FROM runs WHERE NOT ({found_nothing})"

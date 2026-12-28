@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from roleradar.config import load_preferences, load_scoring, load_sources
-from roleradar.models import JobState, Preferences, Resume, ScoringConfig, SourcesConfig
+from roleradar.config import load_preferences, load_scoring
+from roleradar.models import JobState, Preferences, Resume, ScoringConfig
 from roleradar.profile import with_resume
 from roleradar.resume import load_resume
 from roleradar.storage import Store
@@ -16,7 +16,7 @@ from roleradar.storage import Store
 class AppSettings(BaseModel):
     preferences: Preferences
     scoring: ScoringConfig
-    sources: SourcesConfig
+    jobs_per_search: int = Field(default=100, ge=1, le=300)
     search_every: Literal["hour", "day", "week", "never"] = "hour"
     # Your email is opened only for these two, unless you ask.
     alerts_every: Literal["hour", "day", "week", "never"] = "hour"  # Job alert emails, and no other email.
@@ -31,10 +31,14 @@ class AppSettings(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _keep_email_closed(cls, saved: Any) -> Any:
-        """In older versions one setting was for both kinds of email. If you turned it off, both stay off."""
-        if isinstance(saved, dict) and "alerts_every" not in saved and saved.get("updates_every") == "never":
-            return saved | {"alerts_every": "never"}
+    def _from_older_versions(cls, saved: Any) -> Any:
+        """One setting was for both kinds of email. If you turned it off, both stay off. Sources were chosen by hand."""
+        if not isinstance(saved, dict):
+            return saved
+        if "alerts_every" not in saved and saved.get("updates_every") == "never":
+            saved = saved | {"alerts_every": "never"}
+        if "jobs_per_search" in (sources := saved.get("sources") or {}):
+            saved = {"jobs_per_search": sources["jobs_per_search"]} | saved
         return saved
 
     @field_validator("updates_every", mode="before")
@@ -60,11 +64,10 @@ class SettingsStore(Store):
         """The saved settings. The first time, they are copied from the TOML files."""
         if rows := self._run("SELECT value FROM settings"):
             return AppSettings.model_validate_json(rows[0][0])
-        preferences, sources = config_dir / "preferences.toml", config_dir / "sources.toml"
+        preferences = config_dir / "preferences.toml"
         settings = AppSettings(
             preferences=load_preferences(preferences) if preferences.exists() else Preferences(),
             scoring=load_scoring(config_dir / "scoring.toml"),
-            sources=load_sources(sources) if sources.exists() else SourcesConfig(),
         )
         self.save(settings)
         return settings

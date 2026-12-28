@@ -21,6 +21,10 @@ class SourceError(Exception):
     """A source could not be used. The message is safe to show the user."""
 
 
+class NoSuchBoard(SourceError):
+    """The address does not exist."""
+
+
 class JobClient:
     def __init__(
         self, transport: httpx2.BaseTransport | None = None, sleep: Callable[[float], None] = time.sleep
@@ -50,7 +54,7 @@ class JobClient:
                 if response.status_code == 304 and version:
                     return NOT_CHANGED, version
                 if response.status_code == 404:
-                    raise SourceError("there is no such board. Check the board name in sources.toml.")
+                    raise NoSuchBoard("there is no such board. It may have moved.")
                 if response.status_code != 429 and response.status_code < 500:
                     raise SourceError(f"it refused the request (HTTP {response.status_code}).")
                 problem = "it is rate limiting" if response.status_code == 429 else "it is having problems"
