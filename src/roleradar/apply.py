@@ -30,11 +30,12 @@ LOOK_FOR_BOT_CHECK_SECONDS = 5
 SETTLE_SECONDS = 8  # A page that is still starting drops what it is given, so it gets up to this long.
 ATTACH_WAITS = (0, 2, 4)  # Seconds before each try to attach the resume.
 SEE_RESUME_SECONDS = 6  # For the page to show that it took the file.
-FILL_ROUNDS = 4
+FILL_ROUNDS = 5
 READ_RESUME_SECONDS = 2.5  # Some sites read the resume and fill in fields themselves.
 READING_SECONDS = 15  # And say so while they do.
 KEEP_SECONDS = 1  # A site that is still reading the resume can drop what was typed, so the agent looks again after this.
-_FILLS_IN = re.compile(r"\bauto-?fill", re.IGNORECASE)
+# The site promises to fill in the form from the resume. "Autofill my application" alone is a button for people with an account.
+_FILLS_IN = re.compile(r"\bauto-?fill[^\n]*\b(?:resume|cv|fields)\b|\b(?:resume|cv)s?\b[^\n]*\bauto-?fill", re.IGNORECASE)
 _STILL_READING = re.compile(r"\b(?:analy[sz]ing|uploading|parsing|processing|autofilling)\b[^\n]{0,20}(?:…|\.\.\.)", re.IGNORECASE)
 
 _CONFIRMED = re.compile(
@@ -215,6 +216,8 @@ class Answerer(Protocol):
 
     def needs_look(self, question: Question) -> bool: ...
 
+    def is_introduction(self, question: Question) -> bool: ...
+
 
 class _Field(BaseModel):
     id: str
@@ -339,8 +342,9 @@ def open_for_you(
     with _open(address, hidden) as page:
         form = _open_form(page)
         already_said = _confirmations(page)
-        fields = form.read()
-        report("open form", f"Found {len(fields)} questions.")
+        form.tell("The agent is filling in this form. Please wait.")
+        form.introduce(answers)
+        report("open form", f"Found {len(form.look())} questions.")
         if form.attach(resume):
             report("attach resume", f"The form shows {resume.name}.")
         else:
@@ -421,6 +425,7 @@ class _Form:
         self.filled: dict[str, str] = {}
         self.by_site: dict[str, str] = {}  # What the site filled in after it read the resume.
         self._before: dict[str, str] = {}  # What the fields held before that.
+        self._promised = False  # The site says that it fills in the form from the resume.
         self.corrected: list[str] = []
         self._choices: dict[str, list[str]] = {}
 
@@ -446,9 +451,26 @@ class _Form:
             field.options = field.options or self._choices.get(field.key, [])
         return fields
 
+    def introduce(self, answers: Answerer) -> None:
+        """Your name and email at once, because reading the resume can take a site a while and you are watching.
+
+        They are not noted as done, so they are checked again after the site has read the resume. A site that promises to fill
+        in the form gets it empty, because some, such as Keka, otherwise leave it as it is.
+        """
+        if _FILLS_IN.search(_words_on(self.frame)):
+            return
+        for field in self.look():
+            if field.kind == "text" and not field.answered and answers.is_introduction(field.question):
+                _fill(self.frame, field, answers.get(field.question) or "")
+
+    def tell(self, note: str) -> None:
+        with suppress(BrowserError):  # Only a help for you, so a page that does not allow it changes nothing.
+            self.frame.evaluate(_MARK, [[], note])
+
     def attach(self, resume: Path) -> bool:
         """True once the page shows the file. The site may then fill in fields by itself, which is noted."""
         self._before = {field.key: field.value for field in self.look()}
+        self._promised = bool(_FILLS_IN.search(_words_on(self.frame)))  # Some sites take these words away after the upload.
         self._autofill(resume)
         attached = self._attach(resume)
         self.by_site = self._new_values()
@@ -469,8 +491,7 @@ class _Form:
     def _let_it_read(self) -> None:
         self.frame.page.wait_for_timeout(READ_RESUME_SECONDS * 1000)
         for _ in range(READING_SECONDS):
-            words = _words_on(self.frame)
-            if not _STILL_READING.search(words) and (not _FILLS_IN.search(words) or self._new_values()):
+            if not _STILL_READING.search(_words_on(self.frame)) and (not self._promised or self._new_values()):
                 break
             self.frame.page.wait_for_timeout(1000)
 
@@ -506,7 +527,9 @@ class _Form:
         for round_no in range(FILL_ROUNDS):
             if round_no:
                 self.frame.page.wait_for_timeout(KEEP_SECONDS * 1000)
-            fields, changed = self.read(), False
+            # Lists take seconds to open, and you are watching, so everything else comes first.
+            fields = self.read() if round_no else [field for field in self.look() if field.kind != "combobox"]
+            changed = False
             for field in fields:
                 keep = self.is_done(field) and (field.key in self.done or not replace)
                 if keep:
@@ -547,7 +570,8 @@ class _Form:
         """Outline what is left for you in orange, and what to check in blue."""
         todo = [field for field in fields if field.key in {each.key for each in left}]
         look = [field for field in fields if field.key in check and field not in todo]
-        lines = [f"{len(todo)} left to answer, in orange." if todo else "Nothing required is left."]
+        lines = [f"The agent filled in {len(self.filled)} fields."] if self.filled else []
+        lines += [f"{len(todo)} left to answer, in orange." if todo else "Nothing required is left."]
         lines += [f"{len(look)} to check, in blue."] if look else []
         marks = [[field.id, TODO] for field in todo] + [[field.id, CHECK] for field in look]
         with suppress(BrowserError):  # Only a help for you, so a page that does not allow it changes nothing.

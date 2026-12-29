@@ -202,6 +202,10 @@ class Answers:
         """None if you have to answer it. With choices, the answer is one of them, word for word."""
         return self._settled(question) or self._thought.get(question.text) or (self._draft(question) if self._drafts else None)
 
+    def is_introduction(self, question: Question) -> bool:
+        """Your name or email, which nearly every form starts with."""
+        return _field_of(question.text) in ("Full name", "First name", "Last name", "Email")
+
     def needs_look(self, question: Question) -> bool:
         """The answer was worked out or written for you, so read it before you send it."""
         return self._settled(question) is None and self.get(question) is not None

@@ -226,7 +226,7 @@ def test_dates_say_what_they_are_of_and_a_school_is_searched_by_typing(apply):
     outcome = apply(lists + years.format("e") + '<label>Company name <input name="c"></label>' + years.format("j"))
     assert outcome.questions == ["Job: Start date year", "Job: End date year"]
     outcome = apply(lists + years.format("e"))
-    assert outcome.submitted and list(outcome.filled.values())[3:] == ["Hillview Institute", "2014", "2018"]
+    assert outcome.submitted and list(outcome.filled.values())[3:] == ["2014", "2018", "Hillview Institute"]  # Lists come last.
 
 
 def test_a_list_without_the_college_is_searched_for_the_university(apply):
@@ -396,6 +396,7 @@ def test_the_window_shows_what_is_left_and_what_to_check(apply, monkeypatch):
     monkeypatch.setattr(agent, "_wait_for_confirmation", look)
     asks = '<label>Shoe size * <input name="shoes" required></label><label>Why do you want to join Acme? <textarea name="why"></textarea></label>'
     apply(asks + NOTICE, for_you=True)
+    assert seen["note"].startswith("The agent filled in 4 fields.")
     assert "2 left to answer, in orange" in seen["note"] and "1 to check, in blue" in seen["note"]
     assert seen["marked"] == [["shoes", "rgb(249, 115, 22)"], ["why", "rgb(59, 130, 246)"], ["q", "rgb(249, 115, 22)"]]
 
@@ -507,9 +508,9 @@ def test_only_what_the_page_keeps_is_reported_as_filled_in(apply):
 
 
 def test_the_agent_waits_for_a_site_that_promises_to_fill_in_the_form(apply):
-    late = """<p>Upload your resume to auto-fill the fields</p><label>Seniority * <input name="level" required></label>
-    <script>document.querySelector('[name=resume]').onchange = () => setTimeout(() => {
-      document.querySelector('[name=level]').value = "Senior Software Engineer"; }, 1200);</script>"""
+    late = """<p id="promise">Upload your resume to auto-fill the fields</p><label>Seniority * <input name="level" required></label>
+    <script>document.querySelector('[name=resume]').onchange = () => { promise.remove(); setTimeout(() => {
+      document.querySelector('[name=level]').value = "Senior Software Engineer"; }, 1200); };</script>"""
     assert apply(late).submitted
 
 
@@ -521,3 +522,32 @@ def test_a_file_name_shown_in_a_box_counts_as_attached(apply):
 
 def test_a_box_that_adds_one_skill_at_a_time_is_left_to_the_site(apply):
     assert "Skills" not in apply('<label>Skills <input name="skills" placeholder="Search and add skills"></label>', for_you=True).filled
+
+
+def test_you_see_your_name_before_the_site_reads_the_resume(apply, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(agent, "_wait_for_confirmation", lambda page, *_: seen.update(page.evaluate("window.first")) or False)
+    look = """<script>document.querySelector('[name=resume]').addEventListener("change", () => { window.first = {
+      name: document.querySelector('[name=name]').value, email: document.querySelector('[name=email]').value, note: document.getElementById("agent-note").innerText}; });</script>"""
+    apply(look, for_you=True)
+    assert seen == {"name": "Maya Fernandes", "email": "maya@example.com", "note": "The agent is filling in this form. Please wait."}
+
+
+@pytest.mark.parametrize(
+    ("words", "promises"),
+    [
+        ("Autofill my application", False), ("Autofill with MyGreenhouse", False), ("Autofill from resume", True),
+        ("This will auto-fill the fields below. 10MB max file size", True), ("Upload resumes/CVs in seconds with the autofill option.", True),
+        ("Autofill my application\nResume/CV", False),
+    ],
+)  # fmt: skip
+def test_the_agent_waits_only_for_a_site_that_reads_the_resume(words, promises):
+    assert bool(agent._FILLS_IN.search(words)) == promises
+
+
+def test_a_site_that_fills_in_only_an_empty_form_gets_it_empty(apply):
+    picky = """<p>Upload your resume to auto-fill the fields</p><label>Seniority * <input name="level" required></label>
+    <script>document.querySelector('[name=resume]').onchange = () => { if (!document.querySelector('[name=name]').value)
+      document.querySelector('[name=level]').value = "Senior Software Engineer"; };</script>"""
+    outcome = apply(picky, for_you=True)
+    assert outcome.questions == [] and outcome.filled["Full name"] == "Maya Fernandes"
