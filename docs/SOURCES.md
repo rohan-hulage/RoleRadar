@@ -1,6 +1,6 @@
 # Job sources and their terms
 
-Checked on 25 and 28 December 2026 by reading each source's own pages. Terms change, so
+Checked on 25, 28 and 29 December 2026 by reading each source's own pages. Terms change, so
 check again before relying on this. This is a reading of the terms, not legal advice.
 
 ## Used
@@ -16,6 +16,9 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | [Remote OK](https://remoteok.com/legal) | API use needs a link back and a mention of Remote OK as the source. No logo use | Official API, source and link always shown |
 | [Greenhouse](https://developers.greenhouse.io/job-board.html) | Official public API. Reading jobs needs no key. **Written for a company's own site: it neither grants nor forbids other uses** | Personal use, one request per company per search, and a board that has not changed is not downloaded again. On by default for companies hiring in India |
 | [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Same position as Greenhouse | Same as Greenhouse |
+| [Teamtailor](https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide) | Its help page describes a feed of each company's jobs, and says that all of its data is public | The feed only, one request per company per search, 1 second gap |
+| [Zoho Recruit](https://www.zoho.com/terms.html) | Its [robots.txt](https://zoho.zohorecruit.in/robots.txt) allows the pages and feeds of career sites, and its terms say that public content may be crawled | The feed only, which career sites link to themselves. Same limits |
+| Keka | Its [robots.txt](https://keka.keka.com/robots.txt) closes everything except the careers pages, which it opens to all programs. Its [terms](https://www.keka.com/terms-of-services) are for customers and do not mention reading those pages. **It does not document the address of the job list** | The careers page, and the list that this page loads. Same limits |
 
 ## Not used
 
@@ -33,12 +36,16 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | Shine, TimesJobs | They block automated tools |
 | [National Career Service](https://www.ncs.gov.in) | The Government of India's portal does not forbid it, but on 28 December 2026 its newest jobs were mostly adverts with a phone number as the company's name |
 | Careerjet, Jooble, Talent.com | Their search pages are closed to robots, and their APIs need a partner account |
-| [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Its postings can be read without a key, but its robots.txt disallows robots, so it was not approved |
+| [SmartRecruiters](https://www.smartrecruiters.com/legal/terms-of-use/) | Its terms forbid automatic access, and the [robots.txt](https://api.smartrecruiters.com/robots.txt) of its API disallows robots |
 | [Remotive](https://remotive.com/terms-of-use) | Its API page invites use, but its Terms of Use prohibit automated access without written permission. Ask them first |
-| Workable | Its public address for a company's jobs refuses most requests after a few, so it is too slow to search many companies |
-| Recruitee | From 10 February 2027 each company's own key is needed |
+| [Workable](https://workable.readme.io/reference/jobs-1) | It allows reading a company's public jobs, but refused this program after about 25 requests, one a second, and still did 20 minutes later. That is too few to search many companies |
+| [Recruitee](https://docs.recruitee.com/reference/authentication-1) | From 10 February 2027 each company's own key is needed |
+| [BambooHR](https://www.bamboohr.com/legal/terms-of-service) | Its terms forbid robots that copy its content |
+| [Pinpoint](https://pinpoint.pinpointhq.com/robots.txt) | Its robots.txt disallows robots |
+| Darwinbox, Breezy | They refuse programs |
 | We Work Remotely | Its terms forbid storing its jobs |
-| Rippling, Personio | No description in the list of jobs, or almost no jobs in India |
+| Rippling | No description in the list of jobs, and it refuses programs |
+| [Personio](https://developer.personio.de/docs/retrieving-open-job-positions) | It allows reading its feed, but none of 484 companies that the agent knew had their jobs there |
 | The Muse, Working Nomads | Their terms could not be read automatically, so they were not approved |
 
 Alert emails are explained in [EMAIL.md](EMAIL.md). If you apply on one of these sites, add the job on the Applied page.
@@ -66,20 +73,26 @@ You never choose sources. The agent searches all of those above, and company job
 - **A list to start with.** If your resume shows a city in India, the companies in `sources/companies.py` are searched. Each had
   jobs in India when it was added.
 - **Companies it comes across** in job alerts and general job boards. It makes a likely address from the company's name, such as
-  `sigmoid` for Sigmoid Labs Pvt Ltd, and asks Greenhouse, Lever and Ashby whether it exists. Most companies have none there.
+  `sigmoid` for Sigmoid Labs Pvt Ltd, and asks Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor whether it exists.
+  Most companies have none there.
 
-A list is used only if it is that company's. Greenhouse says whose it is. On Lever and Ashby at least half of the jobs must name
-the company. It must also have a job in your country. At most 25 companies are checked after a search, one request a second to each
-of the three, and again after 30 days. Only the company's name is sent.
+A list is used only if it is that company's. Most say whose they are. On Lever and Ashby, and where the name is a wholly different
+one, such as the legal name of the company, at least half of the jobs must name the company. It must also have a job in your country.
+At most 25 companies are checked after a search, one request a second to each system, and again after 30 days. Only the company's
+name is sent.
 
 ## Application forms
 
-Greenhouse, Lever and Ashby forms are public and need no account. Their terms on automated form filling were
-**not** checked. The agent applies by itself only where a form has no bot check, and never answers one.
+Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor forms are public and need no account. Their terms on automated
+form filling were **not** checked. The agent applies by itself only where a form has no bot check, and never answers one.
 
 On 25 December 2026 one form was opened at each of 46 companies, without typing or sending anything. **44 had a bot
 check.** The other two, Coinbase and Stripe, ask many questions of their own. So for now nearly every job is left for
 you, with your resume attached and the form filled in as far as your details go.
+
+On 29 December 2026 one form was filled in on each of Keka, Zoho Recruit and Teamtailor, with a made-up resume and without
+sending it. Keka's has a picture with a code to copy, so it is always left for you. The other two had no bot check, so the agent can
+send those by itself. What these sites show after an application is sent has not been seen yet.
 
 ## Salaries
 
@@ -88,8 +101,9 @@ company, role, place and experience, and nothing about you.
 
 ## Rules in the code
 
-- Only official JSON APIs, and Foundit's index for programs, at fixed addresses. No web pages are scraped.
-- One request per source per run, at least 1 second apart for the same host. No source is asked again within 45 minutes,
+- Only public job lists and feeds, and Foundit's index for programs. On Keka, the careers page is also opened, only to find the
+  address of its list. Redirects are never followed.
+- One request per source per run, at least 1 second apart for the same site. All companies on one hiring system share that gap. No source is asked again within 45 minutes,
   Adzuna, whose free key has a daily limit, within 6 hours, and Foundit, whose index changes once a day, within 12 hours.
 - Greenhouse, Lever and Ashby are asked only for what changed: a board without changes answers with an empty reply.
   Himalayas says its replies are up to an hour old or more, so asking more than hourly would gain nothing.

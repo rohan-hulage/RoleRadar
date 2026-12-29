@@ -1,7 +1,7 @@
 """Claude through the official Anthropic SDK: typed output, and web search with quoted sources."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date
 
@@ -9,7 +9,14 @@ import anthropic
 from pydantic import BaseModel
 
 from roleradar.llm.base import LLMError
-from roleradar.models import FormAnswer, FormAnswers, JobDetails, Match, Question
+from roleradar.models import (
+    FormAnswer,
+    FormAnswers,
+    JobDetails,
+    Match,
+    Question,
+    WebNote,
+)
 from roleradar.pay import PayReport, Quote, plain_title, read_report
 
 _DATA_RULE = (
@@ -51,10 +58,24 @@ Give one answer for each numbered question:
 Use null as the answer whenever the facts do not settle it. Never guess, and never state a skill, number, date or
 employer that is not in the facts. If a skill is not mentioned, the answer is null and not "No"."""
 
+LOOK_UP_PROMPT = f"""You look up public facts that help to answer questions on a job application form, using web search. {_DATA_RULE}
+
+- You are told nothing about the candidate. Look up only what a question is about, such as a company, a group of companies,
+  a product, a rule or a term.
+- Skip a question that needs no public fact, or that only the candidate can answer.
+- Never search for a person.
+
+For each question where you found a fact that helps, write exactly these three lines:
+NOTE <number of the question>: <the fact, in one sentence>
+QUOTE: <the words of the web page that state it, copied exactly>
+SOURCE: <the link of that page>
+If you found nothing, answer only: NOT FOUND"""
+
 MAX_WEB_SEARCHES = 3
 MAX_PAUSES = 3
 MAX_CHOICES = 40
 
+_NOTE = re.compile(r"^\W*NOTE (\d+):\s*(.+?)\s*\n\W*QUOTE:\s*(.+?)\s*\n\W*SOURCE:\s*<?(https?://[^\s>]+)>?", re.MULTILINE)
 _OUR_TAGS = re.compile(r"<(?=[\s/]*(?:job_text|role|facts|form)\b)", re.IGNORECASE)
 
 
@@ -83,6 +104,22 @@ def form_text(facts: str, company: str, questions: list[Question]) -> str:
     return f"{_data('facts', facts)}\n\n{_data('form', chr(10).join(lines))}"
 
 
+def look_up_text(company: str, questions: list[Question]) -> str:
+    """What is searched for. It has nothing about you."""
+    lines = [f"Company: {company}", *(f"{number}. {question.text}" for number, question in enumerate(questions, start=1))]
+    return _data("form", "\n".join(lines))
+
+
+def read_notes(answer: str, states: Callable[[str, str], bool]) -> list[WebNote]:
+    """Keep a fact only if `states` finds its quote on the page it names."""
+    found = (WebNote(number=int(number), text=text, quote=quote.strip(' "“”'), url=url) for number, text, quote, url in _NOTE.findall(answer))
+    return [note for note in found if note.quote and states(note.url, note.quote)]
+
+
+def only_words(text: str) -> str:
+    return " ".join(re.findall(r"[\w₹$€£.,%-]+", text.lower()))
+
+
 class ClaudeLLM:
     def __init__(self, model: str, client: anthropic.Anthropic | None = None) -> None:
         self.name = model
@@ -95,14 +132,23 @@ class ClaudeLLM:
         return self._ask(FORM_PROMPT, form_text(facts, company, questions), FormAnswers).answers
 
     def find_pay(self, job: Match, today: date) -> PayReport:
-        messages: list[dict] = [{"role": "user", "content": role_text(job)}]
+        answer, quotes = self._search(PAY_PROMPT, role_text(job))
+        return read_report(answer, quotes, today) if answer else PayReport(looked_on=today)
+
+    def look_up(self, company: str, questions: list[Question]) -> list[WebNote]:
+        answer, quotes = self._search(LOOK_UP_PROMPT, look_up_text(company, questions))
+        return read_notes(answer, lambda url, quote: any(q.url == url and only_words(quote) in only_words(q.text) for q in quotes))
+
+    def _search(self, system: str, content: str) -> tuple[str, list[Quote]]:
+        """The answer, and what it quotes from the web. Both are empty if Claude did not finish."""
+        messages: list[dict] = [{"role": "user", "content": content}]
         texts, quotes = [], []
         for _ in range(MAX_PAUSES + 1):
             with _clear_errors():
                 response = self._client.beta.messages.create(
                     model=self.name,
                     max_tokens=16000,
-                    system=PAY_PROMPT,
+                    system=system,
                     messages=messages,
                     output_config={"effort": "low"},
                     # "direct" works on every model, and returns each quote with its source.
@@ -128,9 +174,7 @@ class ClaudeLLM:
             if response.stop_reason != "pause_turn":
                 break
             messages.append({"role": "assistant", "content": response.content})
-        if response.stop_reason != "end_turn":
-            return PayReport(looked_on=today)
-        return read_report("".join(texts), quotes, today)
+        return ("".join(texts), quotes) if response.stop_reason == "end_turn" else ("", [])
 
     def _ask[T: BaseModel](self, system: str, content: str, output: type[T], attempts: int = 2) -> T:
         try:

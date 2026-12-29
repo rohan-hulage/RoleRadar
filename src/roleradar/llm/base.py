@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Protocol
 
-from roleradar.models import FormAnswer, JobDetails, Match, Question
+from roleradar.models import FormAnswer, JobDetails, Match, Question, WebNote
 from roleradar.pay import PayReport
 
 
@@ -26,4 +26,8 @@ class PayFinder(Protocol):
 class FormReader(Protocol):
     def answer_form(self, facts: str, company: str, questions: list[Question]) -> list[FormAnswer]:
         """Propose answers to the questions of an application form, from these facts only."""
+        ...
+
+    def look_up(self, company: str, questions: list[Question]) -> list[WebNote]:
+        """Search the web for public facts that help with these questions. It is told nothing about you."""
         ...

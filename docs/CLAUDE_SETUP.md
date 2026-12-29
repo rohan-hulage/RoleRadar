@@ -22,7 +22,8 @@ plan's usage limits, which you share with your other Claude use.
 3. Press **Find new jobs**. From then on, each search for jobs also looks up the salaries that postings leave out, for up to
    40 roles and best matches first. Change the number in **Settings**.
 
-The app runs Claude Code in an empty folder, with web search as its only tool for salaries and no tools for form questions.
+The app runs Claude Code in an empty folder. Web search is its only tool for salaries and general questions, and it gets no
+tools when it reads your details to answer a form.
 If you are signed out or reach your plan's limit, the lookups stop, the activity list says why, and they go on after the
 next search.
 
@@ -54,6 +55,7 @@ the Console. You can also set a monthly spend limit there.
 
 - To read a job: the job's text. Nothing about you.
 - To look up a salary: the company, job title, place and experience asked for. Nothing about you.
+- To look up a general question from a form: the company's name and the question. Nothing about you.
 - To answer form questions, unless you turn it off: the questions, the company's name, the text of your resume, your city, the
   places and work modes you want, and your saved answers. Your name, email, phone number, profile links, address, salary, and
   answers about you as a person or your right to work are left out. Your employers, schools and dates are part of the resume
@@ -64,6 +66,9 @@ the Console. You can also set a monthly spend limit there.
 Claude must quote the words in your details that back an answer, and the app drops the answer if those words are not there, if it
 uses a number that is not there, or if the form does not offer it. A correct quote can still be misread, so check the form
 before you press Submit. Texts such as "Why do you want this job?" are only drafted in forms that you send yourself.
+
+General questions, such as what a term means, can be answered from the web. Such an answer needs a quote from the search
+results, and it is never used for a question about you. The activity list shows the quote and its link.
 
 Claude is never asked to agree to something, or about your salary, health, right to work, criminal record or you as a person.
 

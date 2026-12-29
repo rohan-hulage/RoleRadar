@@ -29,14 +29,14 @@ from roleradar.apply import (
 )
 from roleradar.config import ConfigError
 from roleradar.graph import build_intake_graph, build_job_graph, inputs_id, match_from
-from roleradar.intake import clean_url, job_id
+from roleradar.intake import MAX_AGE_DAYS, clean_url, job_id
 from roleradar.llm import LLM, LLMError, PayFinder
 from roleradar.matches import Matches
 from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
 from roleradar.resume import ResumeError
 from roleradar.sources import Collected, collect_jobs
-from roleradar.sources.finder import COMPANY_LISTS, companies_in
+from roleradar.sources.finder import COMPANY_LISTS, companies_in, company_dates
 from roleradar.sources.http import SourceError
 
 MAX_FAILURES_IN_A_ROW = 3
@@ -58,6 +58,7 @@ KNOWN_ERRORS = (WorkflowError, LLMError, ConfigError, ResumeError, SourceError, 
 class SearchSummary(BaseModel):
     found: int
     skipped: int
+    too_old: int
     unsuitable: int
     too_senior: int
     to_score: int
@@ -72,6 +73,7 @@ class SearchSummary(BaseModel):
         parts = [
             f"Looked at {self.found} jobs and added {self.scored} for you.",
             f"{self.unsuitable} have other titles or places, and {self.skipped} were already seen, repeated or expired.",
+            f"{self.too_old} were posted more than {MAX_AGE_DAYS} days ago." if self.too_old else "",
             f"{self.too_senior} are for another level of experience." if self.too_senior else "",
             f"{self.left_for_later} more fit and are left for the next search." if self.left_for_later else "",
             f"Took {self.closed} off your list, because {'it has' if self.closed == 1 else 'they have'} closed." if self.closed else "",
@@ -103,6 +105,7 @@ class Workflow:
         summary = SearchSummary(
             found=len(result["collected"]),
             skipped=len(result["skipped"]),
+            too_old=result["too_old"],
             unsuitable=result["unsuitable"],
             too_senior=result["too_senior"],
             to_score=len(result["new_jobs"]),
@@ -125,7 +128,20 @@ class Workflow:
             else:
                 failed_in_a_row = 0
                 summary.scored += 1
+        if on_list is not None:
+            self.use_company_dates(result["collected"])
         return summary
+
+    def use_company_dates(self, found: list[RawJob]) -> None:
+        """An alert email does not say when a job was posted, and a job board may post an old one again.
+
+        If the company's own list has the same job, its date counts. So a job that is too old does not come back that way.
+        """
+        dates = company_dates(found)
+        for match in self._matches.all():
+            posted = dates.get(role_key(match.title, match.company))
+            if match.source not in COMPANY_LISTS and posted and (match.posted_on is None or posted < match.posted_on):
+                self._matches.save(match.model_copy(update={"posted_on": posted}))
 
     def remove_closed(self, found: list[RawJob], on_list: set[str], report: Report) -> int:
         """Take jobs off your list that their company no longer lists. `found` is what every source gave just now.
@@ -365,7 +381,8 @@ def _describe_intake(step: str, changes: dict) -> str:
     if step == "collect":
         return f"Found {len(changes['collected'])} jobs."
     if step == "remove_duplicates_and_expired":
-        return f"Kept {len(changes['new_jobs'])} and skipped {len(changes['skipped'])}."
+        old = f" {changes['too_old']} were posted more than {MAX_AGE_DAYS} days ago." if changes["too_old"] else ""
+        return f"Kept {len(changes['new_jobs'])} and skipped {len(changes['skipped'])}.{old}"
     return (
         f"Chose {len(changes['new_jobs'])} to score. {changes['unsuitable']} have other titles or places, "
         f"{changes['too_senior']} are for another level of experience, and "

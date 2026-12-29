@@ -19,6 +19,7 @@ from roleradar.intake import (
     MAX_TEXT,
     clean_url,
     expired_reason,
+    is_too_old,
     job_id,
     role_key,
     shortlist,
@@ -90,7 +91,7 @@ def build_intake_graph(
         return {"collected": [job for job in jobs if job.text.strip()], "problems": found.problems}
 
     def remove_duplicates_and_expired(state: IntakeState) -> IntakeState:
-        new_jobs, skipped, seen = [], [], set()
+        new_jobs, skipped, seen, too_old = [], [], set(), 0
         role_sources: dict[tuple[str, str], str] = {}
         for job in state["collected"]:
             first_line = next(line.strip() for line in job.text.splitlines() if line.strip())
@@ -102,6 +103,8 @@ def build_intake_graph(
                 skipped.append(f"{label}: listed more than once.")
             elif reason := expired_reason(job.text, today):
                 skipped.append(f"{label}: expired, {reason}.")
+            elif is_too_old(job.posted_on, today):
+                too_old += 1
             elif len(job.text) > MAX_TEXT:
                 skipped.append(f"{label}: too long to be one job description.")
             else:
@@ -109,7 +112,7 @@ def build_intake_graph(
             seen |= keys
             if role := role_key(job):
                 role_sources.setdefault(role, job.source)
-        return {"new_jobs": new_jobs, "skipped": skipped}
+        return {"new_jobs": new_jobs, "skipped": skipped, "too_old": too_old}
 
     def shortlist_by_preferences(state: IntakeState) -> IntakeState:
         found = state["new_jobs"]

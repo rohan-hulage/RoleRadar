@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 
 from roleradar.graph import build_intake_graph
@@ -26,6 +28,14 @@ def test_a_changed_requirement_is_a_different_job():
 def test_a_known_job_is_skipped_with_the_reason(intake):
     result = intake(RawJob(text="Old job"), known=lambda job: "you already applied")
     assert (result["new_jobs"], result["skipped"]) == ([], ["Old job: you already applied."])
+
+
+def test_a_job_posted_more_than_30_days_ago_is_not_looked_at(intake, today):
+    ages = {"Today": 0, "Limit": 30, "Over": 31, "Ancient": 400}
+    jobs = [RawJob(text=name, posted_on=today - timedelta(days=ago)) for name, ago in ages.items()]
+    result = intake(*jobs, RawJob(text="No date"))
+    assert [job.text for job in result["new_jobs"]] == ["Today", "Limit", "No date"]
+    assert result["too_old"] == 2
 
 
 def test_links_that_differ_by_job_number_are_different_jobs(intake):

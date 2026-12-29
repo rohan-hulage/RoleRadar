@@ -37,7 +37,7 @@ Both follow fixed steps in code. No LLM decides what they do next.
 | `evidence.py`, `scoring.py` | The resume line behind each requirement, and the score. Plain Python, no LLM |
 | `safety.py`, `grounding.py` | Withhold hidden instructions, and drop job facts the text does not support |
 | `experience.py`, `pay.py` | The experience a job asks for, and what it pays: stated, or reported on the web |
-| `llm/` | The Claude API, Claude Code for salaries and form questions, and the free mock |
+| `llm/` | The Claude API, Claude Code for salaries, form questions and look-ups, and the free mock |
 | `autopilot.py` | Decides which jobs the agent applies to, and gives the reason for the others |
 | `applicant.py`, `choices.py` | Answers for forms by rules, and the offered choice that says the same |
 | `assistant.py` | Asks Claude about the other questions, and checks each answer against your details |
@@ -56,7 +56,7 @@ a job in your country. The agent then searches it at once, and in every later se
 days. The run is on the Activity page if it found something, and Settings shows every source.
 
 1. Collect from every source. Different hosts are asked at the same time, one request at a time each.
-2. Skip jobs already seen, applied to, hidden, repeated or expired.
+2. Skip jobs already seen, applied to, hidden, repeated or expired, and those posted more than 30 days ago.
 3. Shortlist in plain Python (`roles.py`, `places.py`).
    - **Title:** the same kind of work as one of yours. A Cloud Engineer also gets DevOps, site reliability and
      platform jobs, but not sales, testing, audit or frontend jobs that only mention the cloud. Unless you set titles
@@ -88,24 +88,31 @@ Foundit does not give a posting date either, but its job numbers go up with time
 is shown as "about". Jobs with neither date come last. You can also sort by best match, and there jobs from an
 alert email or Adzuna come last, because without a full description they have no score.
 
+Jobs also leave the list once they were posted more than 30 days ago (`MAX_AGE_DAYS` in `intake.py`), except a form that you
+started. If no posting date is known, the day the agent found the job counts. A job from an alert email or a job board gets the
+date of the company's own list, if that has the same job. So an old job does not come back because it was advertised again.
+
 ## Closed jobs
 
 Every search also looks at the jobs already on your list, and takes closed ones off. The run on the Activity page says which.
 
 | Job from | How the agent knows that it has closed |
 |---|---|
-| Greenhouse, Lever and Ashby | The company's own list, which has every open job, no longer has its link. If the list comes back with the job, so does the job |
+| Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor | The company's own list, which has every open job, no longer has its link. If the list comes back with the job, so does the job |
 | An alert email, at a company whose own list is read | No open job there has all the words of its title |
 | Foundit | Its index, which has every open job, no longer has it, or the job is over 3 weeks old |
 | Another alert email | It cannot know, because sites such as LinkedIn do not allow programs to read their pages. The job leaves the list 21 days after the email, or when you choose **It's closed** |
-| Himalayas, Jobicy, Remote OK, Arbeitnow, Adzuna | The closing date, if the source gives one. Otherwise after 45 days |
+| Himalayas, Jobicy, Remote OK, Arbeitnow, Adzuna | The closing date, if the source gives one. Otherwise it leaves with the 30-day limit |
 
 A list that could not be read, or came back empty, never closes a job.
 
 ## Applying
 
 After each search the agent applies by itself, without asking. You can turn this off in Settings. It works on
-Greenhouse, Lever and Ashby forms, which need no account, in a Chrome with none of your sign-ins.
+Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor forms, which need no account, in a Chrome with none of your sign-ins.
+
+The resume is uploaded first. If a site promises to fill in the form from it, the agent waits until it has. After filling in the
+form it looks again, because a slow site can drop what was typed. Only what the page has kept is reported as filled in.
 
 A job is left for you if any of these is true. The card says which:
 
@@ -122,6 +129,8 @@ You can take as long as you like. In the job list, forms that you started come f
 question, then the others it can fill in for you. The job's card shows the questions that are left. Answer them there, or in
 Chrome:
 
+- In Chrome, what is left for you has an orange outline. A blue one means "check this": a text that the agent wrote for you, or
+  something the site read from your resume that your resume does not say. A note in the corner counts both.
 - What you type in Chrome is saved within a second, and filled in again when you choose **Continue form**. That also holds
   if you close the window, or if the app or the computer stops.
 - Not saved: boxes you tick, because that often means you agree to something, files you attach yourself, passwords, and
@@ -134,19 +143,28 @@ Chrome:
 
 - The resume counts as attached only once the page shows it. A page that is still starting can drop the file, so the agent
   waits for the page and tries up to 3 times.
+- The resume is attached first, because many sites read it and fill in fields by themselves. The agent then compares each of
+  those fields with your details. It keeps what is right, corrects what is wrong, and shows you what it cannot confirm.
 - A question is answered by the first of these that can:
   1. your saved answer to the same question, or to the same thing in other words ("Current CTC", "Current salary")
   2. rules in `applicant.py`, from your resume and settings. For example your state from your city, years with a skill from
      dated jobs, or "No" to having worked at a company your resume does not name
   3. Claude, if you use it. It must quote your details, and an answer is dropped if the quote or a number is not in them
+  4. Claude with a web search, for general questions that your details do not settle, at most 3 for each form. The search gets
+     only the company's name and the questions. A fact is kept only if its quote is in the search results, and it can never
+     answer a question about you
 - Nothing is guessed. That your resume does not mention a skill is never a "No". Agreements, salary, the right to work and
   questions about you as a person are only answered with what you saved. If a form insists on a personal question and offers
   "prefer not to say", the agent chooses that.
 - If a list of schools does not have your college, the agent looks for your university, also under its older names. A resume
   often names only the college, so add the university in Settings.
-- Texts in your own voice are drafted only in forms that you send yourself.
-- The form is checked before anything is typed or uploaded, so a form the agent cannot finish never gets
-  your resume.
+- Privacy notices are accepted only if you allowed that once in Settings. Other agreements, such as arbitration, marketing or
+  a video recording, are always yours.
+- Texts in your own voice are drafted only in forms that you send yourself. "Why do you want to join?" gets a short draft from
+  the job's title, the skills you share with it and your current job, also without Claude.
+- When the agent applies alone, it checks the form before it types or uploads anything. A form with a bot check, or with a
+  choice that only you can make, never gets your resume. If only a text is left, the resume is uploaded, because the site may
+  fill that text in from it. If it does not, the resume was uploaded but the application is not sent.
 - Submit is pressed once. If the site then confirms nothing, the job is left for you to check, and never retried.
 - It never answers a bot check and does not hide that it is automated.
 - "Applied" is recorded only after the site shows a confirmation.
@@ -210,9 +228,11 @@ Everything is in `data/`, which git ignores: `jobs.db`, `applications.db` (with 
 | LLM influences the score | Its output has no score field, and scoring never calls it |
 | A false answer in an application | Only your resume, settings and saved answers are used. Claude's answers need a quote from them |
 | Instructions hidden in a form's question | The question is not given to Claude, which has no tools and only returns answers |
+| Instructions or false facts on a web page | Facts with such sentences are dropped. The others need a quote from the page, and are never used for a question about you |
+| A site misreads your resume | Every field it fills in is compared with your details, and nothing doubtful is sent without you |
 | Sending the same application twice | Each attempt is saved before Submit is pressed, also if the app is closed halfway |
 | A made-up salary | Dropped unless its numbers, quote and link are in the search results. The source is linked |
-| A form on an unknown site | The agent opens only Greenhouse, Lever and Ashby addresses |
+| A form on an unknown site | The agent opens only forms on Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor. Some companies show their Teamtailor forms on their own site, which is opened only if Teamtailor's list links to it |
 | Another inbox is read by mistake | The account chosen on Google's page must be the one that was asked for |
 | An email with a false status | The sentence behind it is shown, and you can change the status |
 | Another website uses the local app | Requests from other addresses are refused. There is no login, so it listens on this computer only |

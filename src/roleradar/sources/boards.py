@@ -6,9 +6,13 @@ the text. A fact the API does not state is left out, never guessed.
 
 import html
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from typing import NamedTuple
 from urllib.parse import quote, urlencode
+from xml.etree import ElementTree
 
 from roleradar.models import RawJob
 
@@ -253,6 +257,167 @@ def read_ashby(data, company: str) -> list[RawJob]:
     return jobs
 
 
+# A Keka board is "acme/<the number of its careers page>". The number is only on that page.
+_KEKA_NUMBER = re.compile(r"/ats/documents/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/")
+_KEKA_PERIODS = {3: "month", 4: "year"}  # With any other number, the unit of the pay is not clear.
+
+
+def keka_page_url(name: str) -> str:
+    return f"https://{name}.keka.com/careers/"
+
+
+def keka_board(name: str, page: str) -> str | None:
+    number = _KEKA_NUMBER.search(page)
+    return f"{name}/{number[1]}" if number else None
+
+
+def keka_about_url(board: str) -> str:
+    return f"{keka_page_url(board.split('/')[0])}api/organization/default/careerportalinfo"
+
+
+def keka_url(board: str) -> str:
+    name, number = board.split("/")
+    return f"{keka_page_url(name)}api/embedjobs/default/active/{number}"
+
+
+def read_keka(data, company: str, board: str) -> list[RawJob]:
+    jobs = []
+    for job in data:
+        places = [
+            ", ".join(filter(None, (place.get("city"), place.get("countryName")))) if place.get("city") else place.get("name")
+            for place in job.get("jobLocations") or []
+        ]
+        pay, years = job.get("salaryRange") or {}, _one_line(job.get("experience") or "")
+        period = _KEKA_PERIODS.get(pay.get("salaryPeriod"))
+        jobs.append(
+            labelled_job(
+                source="Keka",
+                url=f"{keka_page_url(board.split('/')[0])}jobdetails/{job['id']}",
+                title=job["title"],
+                company=company,
+                places=places,
+                experience=f"{years} years" if re.search(r"\d$", years) else years,
+                salary=_salary(pay.get("minimum"), pay.get("maximum"), pay.get("currency"), period) if period else None,
+                posted=job.get("publishedOn"),
+                body=html_to_text(job.get("description") or ""),
+            )
+        )
+    return jobs
+
+
+def zoho_url(board: str) -> str:
+    """Its feed. A board is "acme.zohorecruit.in" or, for companies elsewhere, "acme.zohorecruit.com"."""
+    return f"https://{board}/jobs/Careers/rss"
+
+
+_ZOHO_HEAD = re.compile(r"\s*Category:[^<]*(?:<br\s*/?>\s*)*Location:\s*([^<]*?)\s*<br\s*/?>", re.IGNORECASE)
+_PLACE_LINE = re.compile(r"^[ \t]*(?:job |work )?location[ \t]*[:\-–][ \t]*(\S.{1,79})$", re.IGNORECASE | re.MULTILINE)
+
+
+def read_zoho(text: str, company: str) -> list[RawJob]:
+    jobs = []
+    for item in read_feed(text)[1]:
+        body = item.findtext("description") or ""
+        head = _ZOHO_HEAD.match(body)
+        words = html_to_text(body[head.end() :] if head else body)
+        stated = html.unescape(head[1]) if head else ""
+        if not stated and (line := _PLACE_LINE.search(words)):  # Many leave the field empty and write it in the text.
+            stated = line[1]
+        jobs.append(
+            labelled_job(
+                source="Zoho Recruit",
+                url=item.findtext("link") or "",
+                title=item.findtext("title") or "",
+                company=company,
+                places=[stated],
+                posted=_feed_date(item.findtext("pubDate")),
+                body=words,
+            )
+        )
+    return jobs
+
+
+def teamtailor_url(board: str) -> str:
+    return f"https://{board}.teamtailor.com/jobs.rss?per_page=200"
+
+
+_TT = "{https://teamtailor.com/locations}"
+_TEAMTAILOR_MODES = {"fully": "Remote", "hybrid": "Hybrid"}
+
+
+def read_teamtailor(text: str, company: str) -> list[RawJob]:
+    jobs = []
+    for item in read_feed(text)[1]:
+        places = [
+            ", ".join(filter(None, (place.findtext(f"{_TT}city") or place.findtext(f"{_TT}name"), place.findtext(f"{_TT}country"))))
+            for place in item.iter(f"{_TT}location")
+        ]
+        jobs.append(
+            labelled_job(
+                source="Teamtailor",
+                url=item.findtext("link") or "",
+                title=item.findtext("title") or "",
+                company=company,
+                places=places,
+                mode=_TEAMTAILOR_MODES.get(item.findtext("remoteStatus") or ""),
+                posted=_feed_date(item.findtext("pubDate")),
+                body=html_to_text(item.findtext("description") or ""),
+            )
+        )
+    return jobs
+
+
+def read_feed(text: str) -> tuple[str, list[ElementTree.Element]]:
+    """The title of an RSS feed and its items."""
+    head = text.split("<item", 1)[0]
+    if "<rss" not in head or "<!DOCTYPE" in head or "<!ENTITY" in head:  # Entities can make a small file huge.
+        raise ValueError("not a feed")
+    try:
+        channel = ElementTree.fromstring(text.strip().encode()).find("channel")
+    except ElementTree.ParseError as error:
+        raise ValueError("a damaged feed") from error
+    return ("", []) if channel is None else (channel.findtext("title") or "", channel.findall("item"))
+
+
+def _feed_date(text: str | None) -> str | None:
+    """In the last days of December, Zoho writes "Mon, 28 Dec 2027" for a day in 2026. The weekday shows the right year."""
+    try:
+        day = parsedate_to_datetime(text or "").date()
+        before = day.replace(year=day.year - 1)
+    except (ValueError, TypeError):
+        return None
+    names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    named = (text or "").strip()[:3]
+    return (before if names[day.weekday()] != named == names[before.weekday()] else day).isoformat()
+
+
+class CompanyList(NamedTuple):
+    """How to read the public job list that a hiring system keeps for each company."""
+
+    name: str
+    url: Callable[[str], str]
+    read: Callable[..., list[RawJob]]  # The reply, the company and the board.
+    is_feed: bool = False
+    about_url: Callable[[str], str] | None = None  # Says whose list it is.
+    owner: Callable[..., str] | None = None  # The same, from the list itself.
+
+
+# Each gives every open job of a company.
+HIRING_SYSTEMS = {
+    "greenhouse": CompanyList("Greenhouse", greenhouse_url, lambda data, company, _: read_greenhouse(data, company), about_url=greenhouse_about_url),
+    "lever": CompanyList("Lever", lever_url, lambda data, company, _: read_lever(data, company)),
+    "ashby": CompanyList("Ashby", ashby_url, lambda data, company, _: read_ashby(data, company)),
+    "keka": CompanyList("Keka", keka_url, read_keka, about_url=keka_about_url),
+    "zoho": CompanyList(
+        "Zoho Recruit", zoho_url, lambda text, company, _: read_zoho(text, company), is_feed=True,
+        owner=lambda text: re.sub(r"\s*-\s*Careers$", "", read_feed(text)[0]),
+    ),
+    "teamtailor": CompanyList(
+        "Teamtailor", teamtailor_url, lambda text, company, _: read_teamtailor(text, company), is_feed=True, owner=lambda text: read_feed(text)[0]
+    ),
+}  # fmt: skip
+
+
 def labelled_job(
     *,
     source: str,
@@ -263,6 +428,7 @@ def labelled_job(
     body: str,
     mode: str | None = None,
     salary: str | None = None,
+    experience: str | None = None,
     closes: str | float | None = None,
     posted: str | float | None = None,
 ) -> RawJob:
@@ -275,6 +441,7 @@ def labelled_job(
         "Title": title,
         "Company": company,
         "Location": place,
+        "Experience": experience,
         "Salary": salary,
         "Apply by": _date(closes),
     }

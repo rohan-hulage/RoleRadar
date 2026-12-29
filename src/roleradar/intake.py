@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from roleradar.experience import years_asked, years_needed
@@ -13,6 +13,7 @@ from roleradar.scoring import title_match
 from roleradar.skills import find_skills
 
 MAX_TEXT = 40_000
+MAX_AGE_DAYS = 30  # Older postings have often been filled, even if the company still lists them.
 MIN_TITLE_MATCH = 0.6  # The same kind of work, or most of the words.
 MIN_SHARED_SKILLS = 4  # Enough to consider a job whose title is different.
 MAX_MISSING_YEARS = 1  # A job that asks for more than this above your own experience is left out.
@@ -104,6 +105,10 @@ def still_suits(match: Match, preferences: Preferences) -> bool:
     if not preferences.titles or title_match(match.title, preferences) >= MIN_TITLE_MATCH:
         return True
     return bool(preferences.skills) and not is_other_work(match.title, preferences.titles)
+
+
+def is_too_old(posted_on: date | None, today: date) -> bool:
+    return posted_on is not None and today - posted_on > timedelta(days=MAX_AGE_DAYS)
 
 
 def expired_reason(text: str, today: date) -> str | None:

@@ -36,6 +36,7 @@ NOTICE = """<div class="q"><div>Notice period?<span> *</span></div>
 def apply(tmp_path, monkeypatch):
     """Serve one form, and run the agent on it."""
     monkeypatch.setattr(agent, "READ_RESUME_SECONDS", 0.1)
+    monkeypatch.setattr(agent, "KEEP_SECONDS", 0.1)
     monkeypatch.setattr(agent, "LOOK_FOR_FORM_SECONDS", 1)
     monkeypatch.setattr(agent, "LOOK_FOR_BOT_CHECK_SECONDS", 1)
     monkeypatch.setattr(agent, "WAIT_AFTER_SUBMIT_SECONDS", 1.5)
@@ -54,7 +55,8 @@ def apply(tmp_path, monkeypatch):
         (tmp_path / "form.html").write_text(page or FORM.replace("EXTRA", extra), encoding="utf-8")
         address = f"http://127.0.0.1:{server.server_port}/form.html"
         try:
-            answers = Answers(Known(resume=resume, saved=saved or {}, company="Acme"), think)
+            job = {"title": "Python Developer", "matched": ["Python", "AWS"]}
+            answers = Answers(Known(resume=resume, saved=saved or {}, company="Acme", **job), think, drafts=for_you)
             shared = address, answers, RESUME, lambda *step: steps.append(step)
             if for_you:
                 keep = lambda typed, left: saved_typing.append((dict(typed), left.questions))  # noqa: E731
@@ -82,7 +84,7 @@ def test_a_form_opened_for_you_is_filled_in_and_left_to_you(apply):
     outcome = apply(NOTICE, for_you=True)
     assert not outcome.submitted and "Full name" in outcome.filled and outcome.questions == ["Notice period?"]
     assert apply.steps[-1][1] == (
-        "In the Chrome window, answer what is left (1), check the answers, then press Submit. "
+        "In the Chrome window, answer what is left (1, in orange), check the answers, then press Submit. "
         "What you type is saved, so you can also go on later."
     )
     assert outcome.options == {"Notice period?": ["30 days", "60 days"]}
@@ -272,7 +274,7 @@ def test_what_you_type_is_saved_as_you_go_and_filled_in_again(apply, monkeypatch
     monkeypatch.setattr(agent, "_wait_for_confirmation", wait_for_confirmation)
     assert closed == ([you_close] if you_close else [])
     assert not outcome.submitted and outcome.learned == {} and outcome.questions == []
-    assert apply.kept[0] == ({}, ["Notice period?", "Why Acme?", "Security code", "I agree to the terms"])
+    assert apply.kept[0] == ({}, ["Notice period?", "Security code", "I agree to the terms"])  # "Why Acme?" has a draft, until you type your own.
     typed, left = apply.kept[-1]
     # A code works once, and agreeing is for you to do again.
     assert (sorted(typed.values()), left) == (["60 days", "I like maps."], [])
@@ -326,6 +328,78 @@ def test_pages_without_an_open_form_are_explained(apply, page, message):
 # ---------- Answers and addresses ----------
 
 
+READS_RESUME = """<script>
+document.querySelector('[name=resume]').onchange = () => {
+  document.querySelector('[name=name]').value = "maya fernandes"; document.querySelector('[name=email]').value = "wrong@example.org";
+  for (const [name, value] of Object.entries(EXTRA_FIELDS)) document.querySelector(`[name=${name}]`).value = value;
+};</script>"""
+
+
+def reads(**fields):
+    """A form that fills itself in from the resume, not always correctly."""
+    return READS_RESUME.replace("EXTRA_FIELDS", json.dumps(fields))
+
+
+def test_what_the_site_reads_from_the_resume_is_checked_and_corrected(apply):
+    asks = '<label>Current company <input name="company"></label><label>City <input name="city"></label><label>Hobby <input name="hobby"></label>'
+    outcome = apply(asks + reads(company="Lanternfish Payments", city="Bengaluru, India", hobby="Chess"), for_you=True)
+    checked = dict(apply.steps)["check form"]
+    assert "filled in 5 fields" in checked
+    assert "Corrected: Email." in checked  # The name, company and city were right.
+    assert "Not in your resume, so check: Hobby." in checked
+    assert outcome.filled["Email"] == "maya@example.com" and outcome.filled["City"] == "Bengaluru, India"
+
+
+def test_an_application_with_something_doubtful_from_the_site_is_not_sent(apply):
+    outcome = apply('<label>Hobby <input name="hobby"></label>' + reads(hobby="Chess"))
+    assert not outcome.pressed_submit
+    assert outcome.questions == ["Hobby"]
+
+
+def test_a_required_field_that_the_site_fills_in_from_the_resume_needs_no_answer(apply):
+    # "Seniority" is no detail the agent knows, but the resume has the words.
+    outcome = apply('<label>Seniority * <input name="level" required></label>' + reads(level="Senior Software Engineer"))
+    assert outcome.submitted
+
+
+def test_the_resume_is_not_uploaded_if_a_choice_is_left_to_you(apply):
+    asks = '<label>Seniority * <input name="level" required></label>'
+    outcome = apply(asks + '<label><input type="checkbox" name="terms" required> I agree to the terms *</label>' + reads(level="Senior Software Engineer"))
+    assert "I agree to the terms" in outcome.questions
+    assert not outcome.pressed_submit and "attach resume" not in dict(apply.steps) and outcome.filled == {}
+
+
+def test_a_box_to_autofill_the_form_is_used_first(apply):
+    box = """<div><p>Autofill from resume</p><label>Upload your resume here to autofill the form <input type="file" name="auto"></label></div>"""
+    script = """<script>document.querySelector('[name=auto]').onchange = (e) => {
+      document.querySelector('[name=level]').value = "Senior Software Engineer"; window.auto = e.target.files[0].name; };</script>"""
+    outcome = apply(box + '<label>Seniority * <input name="level" required></label>' + script)
+    assert outcome.submitted and outcome.filled["Resume"] == RESUME.name
+
+
+def test_a_text_about_this_job_is_written_only_for_a_form_you_check(apply):
+    why = '<label>Why do you want to join Acme? * <textarea name="why" required></textarea></label>'
+    assert apply(why).questions == ["Why do you want to join Acme?"]
+    outcome = apply(why, for_you=True)
+    assert outcome.questions == []
+    assert "Python and AWS" in outcome.filled["Why do you want to join Acme?"]
+
+
+def test_the_window_shows_what_is_left_and_what_to_check(apply, monkeypatch):
+    seen = {}
+
+    def look(page, *_):
+        seen["note"] = page.locator("#agent-note").inner_text()
+        seen["marked"] = page.evaluate("[...document.querySelectorAll('[data-agent-mark]')].map(e => [e.name || e.className, e.style.outlineColor])")
+        return False
+
+    monkeypatch.setattr(agent, "_wait_for_confirmation", look)
+    asks = '<label>Shoe size * <input name="shoes" required></label><label>Why do you want to join Acme? <textarea name="why"></textarea></label>'
+    apply(asks + NOTICE, for_you=True)
+    assert "2 left to answer, in orange" in seen["note"] and "1 to check, in blue" in seen["note"]
+    assert seen["marked"] == [["shoes", "rgb(249, 115, 22)"], ["why", "rgb(59, 130, 246)"], ["q", "rgb(249, 115, 22)"]]
+
+
 def test_details_come_from_the_resume():
     details = details_from(load_resume(RESUME))
     assert details == {"Full name": "Maya Fernandes", "First name": "Maya", "Last name": "Fernandes",
@@ -333,7 +407,8 @@ def test_details_come_from_the_resume():
                        "City and state": "Bengaluru, Karnataka", "Current title": "Senior Software Engineer",
                        "Current company": "Lanternfish Payments", "Total years of experience": "8",
                        "Highest education": "Bachelor's degree", "Degree": "B.Tech", "Field of study": "Computer Science",
-                       "School": "Hillview Institute", "Education start year": "2014", "Education end year": "2018"}  # fmt: skip
+                       "School": "Hillview Institute", "Education start year": "2014", "Education end year": "2018",
+                       "Skills": "Python, FastAPI, PostgreSQL, Docker, AWS, CI/CD, GitHub Actions, REST APIs, Django, pytest, Redis, Git, Linux"}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -346,8 +421,103 @@ def test_details_come_from_the_resume():
         ("https://acme.example/careers/8564138", "https://job-boards.greenhouse.io/embed/job_app?for=acme&token=8564138"),
         ("https://www.linkedin.com/jobs/view/1234567890", None), ("https://jobs.lever.co.evil.example/1", None),
         ("https://evilgreenhouse.io/1", None), ("http://jobs.lever.co/acme/1", None), (None, None),
+        ("https://acme.keka.com/careers/jobdetails/12", "https://acme.keka.com/careers/applyjob/12"),
+        ("https://acme.keka.com/login", None), ("https://acmekeka.com/careers/jobdetails/12", None),
+        ("https://acme.zohorecruit.in/jobs/Careers/12/Engineer?source=RSS", "https://acme.zohorecruit.in/jobs/Careers/12/Engineer"),
+        ("https://acme.teamtailor.com/jobs/12-engineer", "https://acme.teamtailor.com/jobs/12-engineer/applications/new"),
+        ("https://careers.acme.example/jobs/12-engineer", None),
     ],
 )  # fmt: skip
 def test_the_agent_only_applies_on_known_company_boards(url, expected):
     source = "LinkedIn" if url and "linkedin" in url else "Greenhouse"
     assert form_address(url, {"Acme": "acme"}, "Acme", source) == expected
+
+
+def test_a_company_can_show_its_teamtailor_jobs_under_its_own_name():
+    form = "https://careers.acme.example/jobs/12-engineer/applications/new"
+    assert form_address("https://careers.acme.example/jobs/12-engineer", {}, "Acme", "Teamtailor") == form
+
+
+DRAWN = """<div><div>Rating STAR</div><div id="r" role="combobox" tabindex="0" onclick="o.hidden = false">-None-</div>
+<div id="o" hidden onclick="r.innerText = event.target.innerText; this.hidden = true"><div role="option">-None-</div><div role="option">4</div>
+<div role="option">5</div></div></div>"""
+
+
+def test_a_drawn_list_without_a_text_box_is_seen_and_used(apply):
+    outcome = apply(DRAWN.replace("STAR", "*"))
+    assert outcome.questions == ["Rating"] and outcome.options == {"Rating": ["4", "5"]} and not outcome.pressed_submit
+    outcome = apply(DRAWN.replace("STAR", "*"), saved={"Rating": "4"})
+    assert outcome.submitted and outcome.filled["Rating"] == "4"
+    assert apply(DRAWN.replace("STAR", "")).submitted  # Not required.
+
+
+SYMBOLS = """<div><div>Expected salary *</div><div><span>&#8377;</span><br><input name="pay" required></div></div>
+<div><div>Mobile *</div><div><div role="combobox" tabindex="0">(+91)</div><input name="mobile" required></div></div>
+<div><label for="y">Experience (in years) *</label><input id="y" name="years" required><input value="Years" readonly></div>
+<label>City* Required<input name="town" required></label>"""
+
+
+def test_a_field_is_named_by_its_question_and_not_by_a_symbol_or_unit(apply):
+    outcome = apply(SYMBOLS, saved={"Expected salary": "24 LPA"})
+    assert outcome.questions == ["Mobile"]
+    outcome = apply(SYMBOLS, saved={"Expected salary": "24 LPA", "Phone": "+91 98765 43210"})
+    assert outcome.submitted
+    assert outcome.filled == {
+        "Full name": "Maya Fernandes", "Email": "maya@example.com", "Resume": RESUME.name, "Expected salary (₹)": "2400000",
+        "Mobile": "+91 98765 43210", "Experience (in years)": "8", "City": "Bengaluru",
+    }  # fmt: skip
+
+
+CODES = "".join(f"<option>+{number}</option>" for number in range(85, 99))
+PHONE = f"""<div><div>Phone *</div><div><select name="code" class="select2-hidden-accessible" tabindex="-1" aria-hidden="true">
+<option></option>{CODES}</select><input name="phone" placeholder="Phone" required></div></div>"""
+
+
+def test_the_country_code_beside_a_phone_number_is_chosen(apply):
+    outcome = apply(PHONE)
+    assert set(outcome.questions) == {"Country code", "Phone"}
+    outcome = apply(PHONE, saved={"Phone": "+91 98765 43210"})
+    assert outcome.submitted and outcome.filled["Country code"] == "+91"
+
+
+def test_a_form_behind_a_button_is_opened(apply, monkeypatch):
+    monkeypatch.setattr(agent, "LOOK_FOR_FORM_SECONDS", 3)
+    before, form = FORM.replace("EXTRA", "").split("<form ")
+    button = """<button onclick="this.replaceWith(t.content)">I'm interested</button><template id="t"><form """
+    assert apply(page=f"{before}{button}{form}</template>").submitted
+
+
+def test_a_notice_about_cookies_is_declined_and_never_accepted(apply):
+    notice = """<div id="n" style="position:fixed;inset:0;background:#fff"><button type="button" onclick="window.said = 'yes'; n.remove()">Accept all cookies</button>
+    <button type="button" onclick="n.remove()">Decline all non-necessary cookies</button></div>"""
+    outcome = apply(page=FORM.replace("EXTRA", "").replace("<form ", notice + "<form ").replace("onsubmit=\"", "onsubmit=\"if (window.said) return false; "))
+    assert outcome.submitted
+
+
+def test_what_a_slow_site_drops_after_reading_the_resume_is_filled_in_again(apply):
+    slow = """<label>City <input name="town"></label><script>document.querySelector('[name=town]').addEventListener("input", () => setTimeout(() => {
+      document.querySelector('[name=town]').value = ''; document.querySelector('[name=name]').value = ''; }, 50), {once: true});</script>"""
+    outcome = apply(slow, for_you=True)
+    assert outcome.filled["City"] == "Bengaluru" and "Full name" in outcome.filled and outcome.questions == []
+
+
+def test_only_what_the_page_keeps_is_reported_as_filled_in(apply):
+    stubborn = '<label>City <input name="town" oninput="this.value = \'\'"></label>'
+    assert "City" not in apply(stubborn, for_you=True).filled
+
+
+def test_the_agent_waits_for_a_site_that_promises_to_fill_in_the_form(apply):
+    late = """<p>Upload your resume to auto-fill the fields</p><label>Seniority * <input name="level" required></label>
+    <script>document.querySelector('[name=resume]').onchange = () => setTimeout(() => {
+      document.querySelector('[name=level]').value = "Senior Software Engineer"; }, 1200);</script>"""
+    assert apply(late).submitted
+
+
+def test_a_file_name_shown_in_a_box_counts_as_attached(apply):
+    shows = """<input id="shown" readonly><script>document.querySelector('[name=resume]').onchange = (e) => {
+      shown.value = e.target.files[0].name; e.target.style.display = 'none'; };</script>"""
+    assert apply(shows).filled["Resume"] == RESUME.name
+
+
+def test_a_box_that_adds_one_skill_at_a_time_is_left_to_the_site(apply):
+    assert "Skills" not in apply('<label>Skills <input name="skills" placeholder="Search and add skills"></label>', for_you=True).filled

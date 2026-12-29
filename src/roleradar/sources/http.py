@@ -1,4 +1,4 @@
-"""Polite JSON requests: a time limit, a few retries, and a gap between calls to one host."""
+"""Polite JSON requests: a time limit, a few retries, and a gap between calls to one site."""
 
 import time
 import zlib
@@ -33,7 +33,7 @@ class JobClient:
         # Redirects are not followed, so requests only ever go to the addresses in boards.py.
         self._http = httpx2.Client(transport=transport, timeout=30, headers=HEADERS, follow_redirects=False)
         self._sleep = sleep
-        self._last_host: str | None = None
+        self._last_site: str | None = None
 
     def get_json(self, url: str, version: str | None = None) -> tuple[object, str | None]:
         """The reply and its version. With the `version` you already have, the reply is NOT_CHANGED if it is the same."""
@@ -56,9 +56,9 @@ class JobClient:
         """None if nothing changed since `version`."""
         problem = ""
         for attempt in range(ATTEMPTS):
-            if attempt == 0 and urlsplit(url).netloc == self._last_host:
+            if attempt == 0 and site_of(url) == self._last_site:
                 self._sleep(GAP_SECONDS)
-            self._last_host = urlsplit(url).netloc
+            self._last_site = site_of(url)
             wait = 2.0**attempt
             try:
                 response = self._http.get(url, headers={"If-None-Match": version} if version else None)
@@ -74,7 +74,8 @@ class JobClient:
                 if response.status_code == 404:
                     raise NoSuchBoard("there is no such board. It may have moved.")
                 if response.status_code != 429 and response.status_code < 500:
-                    raise SourceError(f"it refused the request (HTTP {response.status_code}).")
+                    kind = NoSuchBoard if response.is_redirect else SourceError  # Keka sends you elsewhere for an unknown name.
+                    raise kind(f"it refused the request (HTTP {response.status_code}).")
                 problem = "it is rate limiting" if response.status_code == 429 else "it is having problems"
                 problem += f" (HTTP {response.status_code})"
                 wait = _retry_after(response) or wait
@@ -83,6 +84,11 @@ class JobClient:
             if attempt < ATTEMPTS - 1:
                 self._sleep(wait)
         raise SourceError(f"{problem}. Tried {ATTEMPTS} times.")
+
+
+def site_of(url: str) -> str:
+    """ "acme.keka.com" and "bolt.keka.com" are one site, so they share the gap between requests."""
+    return ".".join(urlsplit(url).netloc.split(".")[-2:])
 
 
 def _parse(response: httpx2.Response) -> object:

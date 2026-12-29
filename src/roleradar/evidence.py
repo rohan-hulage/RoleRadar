@@ -97,7 +97,7 @@ def find_years(resume: Resume, today: date) -> YearsFound:
     for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
         if section != "experience" or i in unsafe:
             continue
-        if worked := _months_in(line, now):
+        if worked := months_in(line, now):
             months |= worked
             evidence.append(Evidence(line_no=i + 1, quote=line))
     if months:
@@ -117,13 +117,13 @@ def skill_years(resume: Resume, name: str, today: date) -> float | None:
     for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
         if section != "experience" or i in unsafe:
             continue
-        job = _months_in(line, now) or job
+        job = months_in(line, now) or job
         if _claims(line, name, resume.lines[i - 1] if i else ""):
             months |= job
     return round(len(months) / 12, 1) if months else None
 
 
-def _months_in(line: str, now: int) -> set[int]:
+def months_in(line: str, now: int) -> set[int]:
     """The months covered by the dates on this line."""
     months: set[int] = set()
     for match in DATE_RANGE.finditer(line):

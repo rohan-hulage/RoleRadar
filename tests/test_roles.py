@@ -35,7 +35,7 @@ def test_the_same_work_under_another_name_fits(title):
         "QA Automation Engineer", "Automation Engineer — SDET", "Automation Engineer - PLC", "Salesforce DevOps Engineer",
         "Product Management - AI Product", "Compliance Analyst - AI Governance", "Software Engineer - AI Tools",
         "Backend Software Engineer - Java, AWS", "AI Native Builder - Frontend", "Cloud Computing Engineer (Trainer)",
-        "AI Code Reviewer", "CRM & AI Solutions Specialist", "Fraud Engineer - AI Specialist", "Pastry Chef",
+        "AI Video Editor", "Generative AI Animator", "AI Code Reviewer", "CRM & AI Solutions Specialist", "Fraud Engineer - AI Specialist", "Pastry Chef",
     ],
 )  # fmt: skip
 def test_other_work_does_not_fit(title):

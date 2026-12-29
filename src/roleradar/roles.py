@@ -18,7 +18,7 @@ _ONLY_AS_THE_JOB = {
     "finance": r"audit\w*|finance|financial|accountant|payroll|tax|legal",
     "hiring": r"recruit\w*|talent|human resources|hr",
     "data": r"data|analytics|scientist|database|dba",
-    "design": r"designer|ux|creative",
+    "design": r"designer|ux|creative|editor|animator|illustrator",
 }
 # A title can name several of these: "AI Platform Engineer".
 _ALSO = {

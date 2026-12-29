@@ -16,14 +16,15 @@ Two agents work side by side. The **job agent** finds, scores and applies to job
 you allow it: it updates your applications, and gives the jobs in job alerts to the job agent.
 
 - **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
-- **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Job alert emails are
-  read every hour too, if you allow it.
+- **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Jobs posted more
+  than 30 days ago are left out. Job alert emails are read every hour too, if you allow it.
 - **Scores each job from 0 to 100** with fixed rules. You see the resume line behind each match, and what is missing.
   An LLM may read the job text, but it never sets the score.
 - **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.
-  Where it can, it opens the form with your resume attached and your details filled in, and you press Submit.
+  Where it can, it opens the form with your resume attached and your details filled in. It checks and corrects what the site
+  read from your resume, and outlines what is left for you. You press Submit.
 - **Answers form questions** from your resume and your saved answers. If you use Claude, it also answers questions that need
-  reading, and each answer must be backed by words from your details.
+  reading, and each answer must be backed by words from your details. General questions are looked up on the web.
 - **Looks up salaries** on the web when a posting leaves them out, with a link to the source. This needs Claude.
 - **Tracks applications** by date and status. If you allow it, it reads the Gmail inbox of the address in your resume once
   a week, and updates the status from the emails you got.
@@ -76,7 +77,7 @@ Without Claude, jobs are read with simple rules, so scores are rougher.
 
 You do not choose job sources. The agent has a list to start with, and finds more by itself.
 
-- **Company job boards** on Greenhouse, Lever and Ashby. A built-in list covers companies hiring in India. The agent also
+- **Company job boards** on Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor. A built-in list covers companies hiring in India. The agent also
   checks each company it comes across, for example in a job alert, for a job list of its own.
 - **Foundit** (formerly Monster India), from the index of open jobs that it publishes for programs. It gives the title, company
   and city, but no description, so these jobs have no score.
@@ -89,12 +90,15 @@ You do not choose job sources. The agent has a list to start with, and finds mor
 ## Limits
 
 - Most jobs are left for you to send. When 46 companies' forms were opened on 25 December 2026, 44 had a bot check, and
-  the agent never answers one.
+  the agent never answers one. Keka forms have one too. Those on Zoho Recruit and Teamtailor that were tried did not.
+- Forms on Keka, Zoho Recruit and Teamtailor were tried with a made-up resume, and none was sent. The first real application there
+  may show something new. The Activity page says so if a site did not confirm it.
 - It never signs in to job sites, asks for a job site password, or messages recruiters.
 - It answers a form only from your resume, settings and answers you saved. Agreements, salary, your right to work and
   personal questions are yours to answer once, and are then reused.
-- Job alert emails do not say when a job was posted, so those jobs are sorted by the day the email came.
-- Claude's answers on forms have been tested only with made-up replies.
+- Job alert emails do not say when a job was posted, so those jobs are sorted by the day the email came. An older
+  job can be among them, unless the company's own job list shows its date.
+- Claude's answers on forms, and its web searches for general questions, have been tested only with made-up replies.
 - Adzuna has been tested only with made-up data. Reading email was tried on one real Gmail inbox. It uses fixed rules, so an
   email with unusual wording can be missed.
 - A salary found on the web is an estimate, often for a similar role.
@@ -105,12 +109,13 @@ Your resume, jobs, applications and saved answers stay in `data/` on your comput
 login, so it accepts connections from your computer only. These things leave it:
 
 - **Job searches:** your job titles, country and level, to Himalayas, Jobicy and Adzuna only.
-- **Finding job sources:** names of companies from job alerts and job boards, to Greenhouse, Lever and Ashby. Companies you
-  applied to are not looked up for that reason.
-- **Applications:** your resume, contact details and saved answers, to the company you apply to.
+- **Finding job sources:** names of companies from job alerts and job boards, to Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor. Companies you applied to are not looked up for that reason.
+- **Applications:** your resume, contact details and saved answers, to the company you apply to. The resume is uploaded first, so
+  a company can have it even if the agent then finds a question it cannot answer and leaves the form to you.
 - **Gmail, if you allow it:** requests to read your own inbox, to Google only.
 - **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. For form questions, also
-  the text of your resume and your saved answers, without your name, contact details or salary. You can turn that off.
+  the text of your resume and your saved answers, without your name, contact details or salary. You can turn that off. A web
+  search for a general question gets only the company's name and the question.
 
 ## Development
 

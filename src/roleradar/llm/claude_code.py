@@ -1,7 +1,7 @@
 """Salary search and form questions with Claude Code, on your own Claude plan. No API key is needed.
 
-It runs the official `claude` program that you installed and signed in to. For a salary, web search is the only tool
-it gets. For a form it gets none.
+It runs the official `claude` program that you installed and signed in to. Web search is the only tool it ever gets, and only
+for a salary or a public fact. When it is told about you, to answer the questions of a form, it gets no tool at all.
 """
 
 import json
@@ -14,8 +14,17 @@ from datetime import date
 from pathlib import Path
 
 from roleradar.llm.base import LLMError
-from roleradar.llm.claude import FORM_PROMPT, PAY_PROMPT, form_text, role_text
-from roleradar.models import FormAnswer, FormAnswers, Match, Question
+from roleradar.llm.claude import (
+    FORM_PROMPT,
+    LOOK_UP_PROMPT,
+    PAY_PROMPT,
+    form_text,
+    look_up_text,
+    only_words,
+    read_notes,
+    role_text,
+)
+from roleradar.models import FormAnswer, FormAnswers, Match, Question, WebNote
 from roleradar.pay import PayReport, Quote, read_report
 
 PROMPT = f"""{PAY_PROMPT}
@@ -56,6 +65,10 @@ class ClaudeCode:
     def answer_form(self, facts: str, company: str, questions: list[Question]) -> list[FormAnswer]:
         return read_form_answers(self._run(form_text(facts, company, questions), FORM_ANSWERS_PROMPT, _NO_TOOLS))
 
+    def look_up(self, company: str, questions: list[Question]) -> list[WebNote]:
+        answer, results = _read_output(self._run(look_up_text(company, questions), LOOK_UP_PROMPT, _SEARCH))
+        return read_notes(answer, lambda url, quote: url in results and only_words(quote) in only_words(results))
+
     def _run(self, question: str, prompt: str, tools: list[str]) -> str:
         # Without the key it uses your plan, and cannot bill your API account by surprise.
         env = {name: value for name, value in os.environ.items() if name != "ANTHROPIC_API_KEY"}
@@ -77,7 +90,7 @@ def read_answer(output: str, today: date) -> PayReport:
     """Keep the amount only if its quote and link are really in the search results."""
     answer, results = _read_output(output)
     quote, source = _QUOTE.search(answer), _SOURCE.search(answer)
-    if not quote or not source or source[1] not in results or _plain(quote[1]) not in _plain(results):
+    if not quote or not source or source[1] not in results or only_words(quote[1]) not in only_words(results):
         return PayReport(looked_on=today)
     site = source[1].split("/")[2].removeprefix("www.")
     said = _SOURCE.sub("", _QUOTE.sub("", answer))
@@ -122,7 +135,3 @@ def _tool_results(content: object) -> str:
             found = block.get("content")
             texts += [found] if isinstance(found, str) else [part.get("text", "") for part in found or []]
     return "\n".join(texts)
-
-
-def _plain(text: str) -> str:
-    return " ".join(re.findall(r"[\w₹$€£.,%-]+", text.lower()))

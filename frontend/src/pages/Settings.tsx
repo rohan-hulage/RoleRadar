@@ -228,7 +228,8 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; onS
           <p className="mt-1 ml-6 max-w-prose text-sm text-muted">
             Claude then gets the text of your resume and your saved answers, without your name, contact details or salary,
             through your own Claude plan. Each answer must be backed by words from them. It may draft texts such as “Why do
-            you want this job?”, but only in forms that you check before you send them.
+            you want this job?”, but only in forms that you check before you send them. General questions are looked up on the
+            web, with only the company’s name and the question.
           </p>
         </div>
         <div className="mt-5 grid max-w-2xl gap-5 sm:grid-cols-3">

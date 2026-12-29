@@ -28,7 +28,7 @@ from roleradar.choices import is_one_time, plain
 from roleradar.config import ConfigError, data_dir
 from roleradar.email_agent import SCORING, EmailAgent, EmailView
 from roleradar.graph import forget_resume, make_checkpointer
-from roleradar.intake import still_suits
+from roleradar.intake import is_too_old, still_suits
 from roleradar.llm import LLM, MockLLM, make_form_reader, make_llm, make_pay_finder
 from roleradar.llm.claude_code import find_claude_code
 from roleradar.mail import Gmail, read_alerts, read_update
@@ -53,6 +53,7 @@ from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
 from roleradar.sources import Collected, adzuna_key
+from roleradar.sources.boards import HIRING_SYSTEMS
 from roleradar.sources.companies import INDIA
 from roleradar.sources.finder import (
     COMPANIES_PER_RUN,
@@ -76,7 +77,6 @@ from roleradar.workflow import (
     role_key,
 )
 
-MAX_JOB_AGE_DAYS = 45
 MAX_ALERT_AGE_DAYS = 21  # After the alert email, because the agent may not look at those sites to see if a job has closed.
 MAX_UPLOAD_BYTES = 5_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
@@ -255,31 +255,32 @@ class Services:
             return None
         return FormLeft(open=is_open, started=attempt.by_you, questions=questions)
 
-    def answers_for(self, company: str = "", place: str | None = None, draft: dict[str, str] | None = None) -> Answers:
+    def answers_for(self, company: str = "", match: Match | None = None, draft: dict[str, str] | None = None) -> Answers:
         """What the agent answers on the forms of a company. Claude is not asked."""
-        return Answers(self._known(company, place, None, draft or {}))
+        return Answers(self._known(company, match, None, draft or {}))
 
-    def _known(self, company: str, place: str | None, resume: Resume | None, draft: dict[str, str]) -> Known:
+    def _known(self, company: str, match: Match | None, resume: Resume | None, draft: dict[str, str]) -> Known:
         resume = resume or next(iter(self.settings.resumes()), None)
         typed = [(key.rpartition("|")[0], value) for key, value in draft.items()]
         labels = Counter(label for label, _ in typed if label)  # Two questions of one form can have the same words.
         saved = self.applications.answers() | {label: value for label, value in typed if labels[label] == 1}
-        return Known(resume=resume, saved=saved, wanted=self.preferences(), company=company, place=place)
+        job = {"place": match.place, "title": match.title, "matched": match.matched} if match else {}
+        return Known(resume=resume, saved=saved, wanted=self.preferences(), company=company, **job)
 
     def thinking_answers(self, match: Match, resume: Resume, report: Report, drafts: bool) -> Answers:
         """The same, and Claude is asked about the questions that no rule answers."""
         draft = self.applications.draft(match.job_id, match.url)
-        known, reader = self._known(match.company, match.place, resume, draft), make_form_reader()
+        known, reader = self._known(match.company, match, resume, draft), make_form_reader()
         if reader is None or not self.app_settings().ask_claude:
-            return Answers(known)
+            return Answers(known, drafts=drafts)
         assistant = Assistant(reader, self.applications, lambda step, detail: report(step, detail, match.title), drafts)
-        return Answers(known, lambda questions: assistant.think(known, questions))
+        return Answers(known, lambda questions: assistant.think(known, questions), drafts)
 
     def unanswered(self, attempt: Attempt) -> list[Question]:
         """The questions that stopped the agent and still have no answer. One for a detail is named after the detail."""
         match = self.matches.find(attempt.job_id)
         draft = self.applications.draft(attempt.job_id, attempt.url)
-        answers = self.answers_for(attempt.company, match.place if match else None, draft)
+        answers = self.answers_for(attempt.company, match, draft)
         left = {}
         for text in attempt.questions:
             question = Question(text=text, options=attempt.options.get(text, []), kind="long" if text in attempt.long else "text")
@@ -399,7 +400,7 @@ class Services:
                 *(["Foundit"] if sources.foundit else []), "Himalayas", "Jobicy", "Remote OK", "Arbeitnow",
                 *(["Adzuna"] if adzuna_key() else []),
             ],  # fmt: skip
-            companies=len(sources.greenhouse) + len(sources.lever) + len(sources.ashby),
+            companies=sum(len(getattr(sources, kind)) for kind in HIRING_SYSTEMS),
             found=sorted(name for companies in found.values() for name in companies),
             looked_up=self.companies.looked_up(),
             alerts=sorted(set(SENDERS.values())),
@@ -822,9 +823,10 @@ def city(match: Match) -> str | None:
 
 
 def _is_old(match: Match) -> bool:
-    if match.partial and match.emailed_on:
-        return match.emailed_on < date.today() - timedelta(days=MAX_ALERT_AGE_DAYS)
-    return match.found_on < date.today() - timedelta(days=MAX_JOB_AGE_DAYS)
+    today = date.today()
+    if match.partial and match.emailed_on and match.emailed_on < today - timedelta(days=MAX_ALERT_AGE_DAYS):
+        return True
+    return is_too_old(match.posted_on or match.found_on, today)
 
 
 def newest_first(matches: list[Match]) -> list[Match]:

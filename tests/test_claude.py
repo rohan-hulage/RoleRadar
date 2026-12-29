@@ -8,7 +8,7 @@ import httpx2
 import pytest
 
 from roleradar.llm import ClaudeLLM, LLMError
-from roleradar.models import JobDetails, Match
+from roleradar.models import JobDetails, Match, Question
 
 
 def claude(*replies):
@@ -89,6 +89,14 @@ def test_pay_is_searched_for_and_keeps_its_source():
     assert "Role: Staff Engineer\n" in asked and asked.count("</role>") == 1
     assert requests[0]["tools"][0]["type"].startswith("web_search_")
     assert requests[1]["messages"][1]["content"] == paused
+
+
+def test_a_fact_is_kept_only_with_words_that_claude_really_read():
+    lines = "NOTE {}: Zed owns two companies.\nQUOTE: {}\nSOURCE: https://pay.example/acme\n"
+    answer = [said(lines.format(1, "Zed owns Alpha"), "Today Zed owns Alpha and Beta."), said(lines.format(2, "Zed owns Gamma"))]
+    llm, requests = claude((200, "end_turn", answer))
+    assert [note.number for note in llm.look_up("Acme", [Question(text="Is it a Zed company?"), Question(text="Another?")])] == [1]
+    assert requests[0]["messages"][0]["content"].startswith("<form>\nCompany: Acme\n1. Is it")
 
 
 @pytest.mark.parametrize(

@@ -2,9 +2,17 @@
 
 import re
 from calendar import month_name
+from collections.abc import Callable, Iterator
 from datetime import date
 
-from roleradar.evidence import DATE_RANGE, HEADINGS, find_evidence, find_years, sections
+from roleradar.evidence import (
+    DATE_RANGE,
+    HEADINGS,
+    find_evidence,
+    find_years,
+    months_in,
+    sections,
+)
 from roleradar.models import Preferences, Resume
 from roleradar.places import cities_in
 from roleradar.safety import suspicious_lines
@@ -50,7 +58,19 @@ def from_resumes(resumes: list[Resume]) -> Preferences:
 
 def past_titles(resume: Resume) -> list[str]:
     """Job titles from the experience section, in the order written."""
-    titles, unsafe = [], suspicious_lines(resume.lines)
+    return _unique(title for title, _ in _dated_titles(resume))
+
+
+def years_as(resume: Resume, suits: Callable[[str], bool], today: date) -> float:
+    """Years in the dated jobs whose title suits. Jobs at the same time are counted once."""
+    now = today.year * 12 + today.month - 1
+    months = {month for title, line in _dated_titles(resume) if suits(title) for month in months_in(line, now)}
+    return round(len(months) / 12, 1)
+
+
+def _dated_titles(resume: Resume) -> Iterator[tuple[str, str]]:
+    """Each job title, with the line that has its dates."""
+    unsafe = suspicious_lines(resume.lines)
     for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
         if section != "experience" or not DATE_RANGE.search(line):
             continue
@@ -58,9 +78,8 @@ def past_titles(resume: Resume) -> list[str]:
         for near in range(i, max(i - 2, -1), -1):
             part = re.split(r"\s*[,|–—•·@(]\s*|\s+-\s+|\s+at\s+", resume.lines[near])[0].strip()
             if near not in unsafe and _ROLE.search(part) and len(part.split()) <= 6:
-                titles.append(part)
+                yield part, line
                 break
-    return _unique(titles)
 
 
 def current_job(resume: Resume) -> tuple[str, str] | None:

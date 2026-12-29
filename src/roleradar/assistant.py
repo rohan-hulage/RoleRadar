@@ -1,6 +1,7 @@
 """Asks Claude about the form questions that no rule answers, and checks every answer against your facts.
 
-Claude sees your resume without your name, email, phone number and links. It gets no tools.
+Claude sees your resume without your name, email, phone number and links, and gets no tools for that. What your facts do not
+settle can then be looked up on the web, by a request that has nothing about you.
 """
 
 import hashlib
@@ -22,7 +23,9 @@ from roleradar.models import FormAnswer, Question
 from roleradar.safety import is_suspicious, suspicious_lines
 
 MAX_QUESTIONS = 30
+MAX_LOOK_UPS = 3  # Questions of one form. Web searches are slow, and limited by your plan.
 MAX_ANSWER, MAX_DRAFT = 300, 1200
+_WEB = "Found on the web. This is not about the candidate:"
 # Your promises, your health and your past with the law are for you to state. So is money.
 _YOURS = re.compile(
     r"\b(?:agree|consent|certif\w+|acknowledge\w*|attest|declar\w+|terms|privacy|signature|criminal|convict\w*|felony|offen[cs]e"
@@ -31,6 +34,8 @@ _YOURS = re.compile(
     r"|authori[sz]ed to work|right to work|visa|sponsor\w*|passport|aadhaar|pan (?:card|number)|date of birth|age)\b"
 )
 _ABOUT_SKILLS = re.compile(r"\b(?:experience\w*|worked|used|familiar|skills?|knowledge|proficien\w+)\b")
+# "Are you employed by a company of the Acme group?" can only be answered from your own facts, whatever the web says.
+_ABOUT_YOU = re.compile(r"\b(?:you|your|i|my)\b")
 _PERSONAL_ANSWERS = re.compile(r"\b(?:name|email|e mail|phone|mobile|address|postal|pin|zip|linkedin|github|website)\b")
 
 Report = Callable[[str, str], None]
@@ -53,22 +58,44 @@ class Assistant:
                 found[question.text] = remembered
         if unseen:
             self._report("think", f"Asking Claude about {len(unseen)} questions.")
+            asked = unseen[:MAX_QUESTIONS]
             try:
-                proposed = self._reader.answer_form(facts, known.company, unseen[:MAX_QUESTIONS])
+                found |= self._ask(facts, "", known.company, asked)
             except LLMError as error:
                 self._report("think", str(error))
-                return self._usable(found)
-            for number, question in enumerate(unseen[:MAX_QUESTIONS], start=1):
-                answer = next((a for a in proposed if a.number == number), FormAnswer(number=number))
-                checked = check(answer, question, facts)
-                self._memory.remember_thought(_key(facts, known.company, question), checked or FormAnswer(number=number))
-                found[question.text] = checked or FormAnswer(number=number)
-        return self._usable(found)
+                return self._usable(found, facts)
+            general = [question for question in asked if question.text not in found and not _ABOUT_SKILLS.search(plain(question.text))]
+            try:
+                found |= self._look_up(facts, known.company, general[:MAX_LOOK_UPS]) if general else {}
+            except LLMError as error:
+                self._report("look up", str(error))
+                asked = [question for question in asked if question not in general]  # The others are looked up next time.
+            for question in asked:
+                self._memory.remember_thought(_key(facts, known.company, question), found.get(question.text) or FormAnswer(number=0))
+        return self._usable(found, facts)
 
-    def _usable(self, found: dict[str, FormAnswer]) -> dict[str, str]:
+    def _ask(self, facts: str, web: str, company: str, questions: list[Question]) -> dict[str, FormAnswer]:
+        """The answers that passed the check, by question."""
+        proposed = {answer.number: answer for answer in self._reader.answer_form(f"{facts}{web}", company, questions)}
+        checked = {q.text: check(proposed[i], q, facts, web) for i, q in enumerate(questions, start=1) if i in proposed}
+        return {text: answer for text, answer in checked.items() if answer}
+
+    def _look_up(self, facts: str, company: str, questions: list[Question]) -> dict[str, FormAnswer]:
+        """Look for public facts first, and then answer with them and yours."""
+        self._report("look up", f"Searching the web for {len(questions)} questions. Nothing about you is sent.")
+        notes = [note for note in self._reader.look_up(company, questions) if not is_suspicious(f"{note.text} {note.quote}")]
+        for note in notes:
+            self._report("look up", f'{note.text} ("{note.quote}", {note.url})')
+        helped = [question for i, question in enumerate(questions, start=1) if any(note.number == i for note in notes)]
+        if not helped:
+            return {}
+        return self._ask(facts, "\n".join(["", _WEB, *(f"{note.text} {note.quote}" for note in notes)]), company, helped)
+
+    def _usable(self, found: dict[str, FormAnswer], facts: str) -> dict[str, str]:
         usable = {text: answer for text, answer in found.items() if answer.answer and (self._drafts or not answer.draft)}
         for text, answer in usable.items():
-            why = "A draft for you to check" if answer.draft else f'Your details say "{answer.quote}"'
+            said = "Your details say" if _has(facts, answer.quote) else "The web says"
+            why = "A draft for you to check" if answer.draft else f'{said} "{answer.quote}"'
             self._report("answer", f"{text} → {answer.answer} ({why}.)")
         return {text: answer.answer for text, answer in usable.items() if answer.answer}
 
@@ -99,8 +126,8 @@ def facts_about(known: Known) -> str:
     return "\n".join([*lines, "Resume:", *(line for i, line in enumerate(resume) if i not in unsafe and line)])
 
 
-def check(answer: FormAnswer, question: Question, facts: str) -> FormAnswer | None:
-    """Keep an answer only if your facts back it. A draft may only use numbers that are in your facts."""
+def check(answer: FormAnswer, question: Question, facts: str, web: str = "") -> FormAnswer | None:
+    """Keep an answer only if your facts back it, or the web if it is not about you. A draft may only use known numbers."""
     text = (answer.answer or "").strip()
     if not text or len(text) > (MAX_DRAFT if answer.draft else MAX_ANSWER):
         return None
@@ -110,14 +137,16 @@ def check(answer: FormAnswer, question: Question, facts: str) -> FormAnswer | No
             return None
         if plain(text).split()[0] == "no" and _ABOUT_SKILLS.search(plain(question.text)):
             return None  # That a resume does not mention something does not mean "No".
-    elif numbers_in(text) - numbers_in(facts) or _years_claimed(text) - _years_claimed(facts):
+    elif numbers_in(text) - numbers_in(facts + web) or _years_claimed(text) - _years_claimed(facts):
         return None
     if answer.draft:
         return answer.model_copy(update={"answer": text}) if question.kind in ("text", "long") else None
-    quote = plain(answer.quote)
-    if len(quote) < 3 or f" {quote} " not in f" {plain(facts)} ":
-        return None
-    return answer.model_copy(update={"answer": text})
+    backed = _has(facts, answer.quote) or (_has(web, answer.quote) and not _ABOUT_YOU.search(plain(question.text)))
+    return answer.model_copy(update={"answer": text}) if backed else None
+
+
+def _has(text: str, quote: str) -> bool:
+    return len(plain(quote)) >= 3 and f" {plain(quote)} " in f" {plain(text)} "
 
 
 def _years_claimed(text: str) -> set[float]:

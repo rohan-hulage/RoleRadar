@@ -928,9 +928,34 @@ def test_sign_ins_that_go_wrong_are_explained(ready, google):
     assert ready.get("/api/email").json()["state"] == "ready" and google.times_opened() == (0, 0)
 
 
-def test_old_jobs_are_left_out(ready):
+@pytest.mark.parametrize("field", ["posted_on", "found_on"])  # The day it was found counts if no other is known.
+def test_jobs_leave_the_list_after_30_days(ready, field):
     search(ready)
     store = ready.app.state.services.matches
     [old] = [match for match in store.all() if match.company == "Moss"]
-    store.save(old.model_copy(update={"found_on": date.today() - timedelta(days=46)}))
-    assert set(jobs(ready)) == {"Quill"}
+    for days, listed in ((30, {"Quill", "Moss"}), (31, {"Quill"})):
+        store.save(old.model_copy(update={field: date.today() - timedelta(days=days)}))
+        assert set(jobs(ready)) == listed
+
+
+def test_an_old_job_is_not_added_and_does_not_come_back_through_an_alert_or_a_job_board(client, monkeypatch):
+    day = lambda ago: date.today() - timedelta(days=ago)  # noqa: E731
+    own = [("Acme", 1, 167), ("Bolt", 1, 12), ("Bolt", 2, 90)]
+    lists = [
+        lever_job(name, "Software Engineer", number, posted_on=day(ago), text=f"{name} team {number} needs Python") for name, number, ago in own
+    ]
+    found = [
+        lever_job("Acme", "Software Engineer", source="LinkedIn", url="https://linkedin.com/jobs/view/1", partial=True, emailed_on=day(0)),
+        lever_job("Acme", "Software Engineer", source="Himalayas", url="https://himalayas.app/1", posted_on=day(2), text="Python, again"),
+        lever_job("Bolt", "Software Engineer", source="LinkedIn", url="https://linkedin.com/jobs/view/2", partial=True, emailed_on=day(0)),
+    ]
+    monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=found))
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    assert set(jobs(client)) == {"Acme", "Bolt"}  # Nothing shows yet that one of them is old.
+
+    found[:] = lists
+    run = search(client)
+    assert "2 were posted more than 30 days ago." in run["summary"]
+    assert "off your list" not in run["summary"]  # The companies still list them, so they have not closed.
+    assert {name: job["posted_on"] for name, job in jobs(client).items()} == {"Bolt": day(12).isoformat()}

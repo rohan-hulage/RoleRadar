@@ -40,4 +40,21 @@ INDIA = {
         "ServiceTitan": "servicetitan", "Thoughtworks": "thoughtworks", "Demandbase": "demandbase",
         "Sitecore": "sitecore", "Skydio": "skydio",
     },
+    # The number is that of the careers page.
+    "keka": {
+        "Tarento Group": "tarento/77f58314-884f-44b7-bd7a-b8f9b34b6038",
+        "Sioniq": "sioniq/55ecef1b-7205-4024-9f6f-63ee17bd29d0",
+        "Prismforce": "prismforce/af810cce-fe19-4143-b40d-66b9a4d81469",
+        "P99soft": "p99soft/910e013d-a74a-4f20-af0e-804a5fddcba4",
+        "Minfy": "minfy/41f734d9-0db2-420a-b416-461b07fc97ac",
+        "Latentbridge": "latentbridge/20cb7d0d-300f-4fa4-8924-1e50af7a58dc",
+        "Intraedge": "intraedge/edf7c73e-4e2a-43d2-82d4-4e2f1d4996c0",
+        "Flentas": "flentas/587ed24f-1e84-49fe-82fc-9faea977da64",
+        "Clirnet": "clirnet/4b24ae07-2a6a-4d7a-927a-e40f1216a5fa",
+        "CloudThat": "cloudthat/0f81f802-65fe-44de-96af-5e42436d1e3c",
+        "Bacancy": "bacancy/24b25cc8-8f4c-48f1-905a-60b46a99c09c",
+        "Eloelo": "eloelo/2529a96e-6553-4589-8ddc-3352d52978cf", "Jupiter Money": "jupiter/b5279857-cf81-4dde-a215-fc48957ee2b5",
+    },
+    "zoho": {"Triluxtech": "triluxtech.zohorecruit.in"},
+    "teamtailor": {"Next Wave Consulting": "nextwaveconsulting", "Centiro": "centiro"},
 }  # fmt: skip

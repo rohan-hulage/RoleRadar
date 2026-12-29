@@ -8,7 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -16,7 +16,7 @@ from roleradar.models import Preferences, RawJob, SourcesConfig
 from roleradar.places import in_india, names_of
 from roleradar.roles import search_terms
 from roleradar.sources import boards, foundit
-from roleradar.sources.http import NOT_CHANGED, JobClient, SourceError
+from roleradar.sources.http import NOT_CHANGED, JobClient, SourceError, site_of
 
 _JOBS = TypeAdapter(list[RawJob])
 HIMALAYAS_PAGES = 2  # Of 20 jobs, for each job title.
@@ -34,6 +34,7 @@ class _Request(BaseModel):
     url: str
     read: Callable[[object], list[RawJob]]
     secret: str = ""  # Added to the address only when it is sent, never to file names or messages.
+    is_feed: bool = False  # Text, not JSON.
     may_be_empty: bool = False  # A search that finds nothing is not a problem.
     fresh_hours: float = FRESH_HOURS
 
@@ -46,17 +47,14 @@ def adzuna_key() -> dict[str, str] | None:
 
 def _requests(config: SourcesConfig, wanted: Preferences) -> list[_Request]:
     requests = []
-    for name, make_url, read in (
-        ("Greenhouse", boards.greenhouse_url, boards.read_greenhouse),
-        ("Lever", boards.lever_url, boards.read_lever),
-        ("Ashby", boards.ashby_url, boards.read_ashby),
-    ):
-        for company, board in getattr(config, name.lower()).items():
+    for kind, one in boards.HIRING_SYSTEMS.items():
+        for company, board in getattr(config, kind).items():
             requests.append(
                 _Request(
-                    label=f"{name} ({company})",
-                    url=make_url(board),
-                    read=lambda data, read=read, company=company: read(data, company),
+                    label=f"{one.name} ({company})",
+                    url=one.url(board),
+                    read=lambda data, one=one, company=company, board=board: one.read(data, company, board),
+                    is_feed=one.is_feed,
                 )
             )
     # General boards come last, so a company's own posting wins over a repost of it.
@@ -105,18 +103,18 @@ def collect_jobs(
 ) -> Collected:
     """Ask every enabled source. One failing source never stops the others."""
     wanted = wanted or Preferences()
-    by_host: dict[str, list[_Request]] = {}
+    by_site: dict[str, list[_Request]] = {}
     for request in _requests(config, wanted):
-        by_host.setdefault(urlsplit(request.url).netloc, []).append(request)
+        by_site.setdefault(site_of(request.url), []).append(request)
 
     def ask(requests: list[_Request]) -> list[Collected]:
         own_client = client or JobClient()
         return [_collect_one(request, cache_dir, own_client) for request in requests]
 
-    # Different hosts are asked at the same time. Each one still gets one request at a time, with a gap.
+    # Different sites are asked at the same time. Each one still gets one request at a time, with a gap.
     with ThreadPoolExecutor(max_workers=6) as pool:
         index = pool.submit(_collect_foundit, wanted, cache_dir, client or JobClient()) if config.foundit else None
-        results = [result for group in pool.map(ask, by_host.values()) for result in group]
+        results = [result for group in pool.map(ask, by_site.values()) for result in group]
         results += [index.result()] if index else []
     return Collected(
         jobs=[job for result in results for job in result.jobs],
@@ -132,7 +130,10 @@ def _collect_one(request: _Request, cache_dir: Path, client: JobClient) -> Colle
         if jobs is None or _hours_old(cache) > request.fresh_hours:
             # A board that has not changed says so, and does not send all its jobs again.
             version = version_file.read_text() if jobs is not None and version_file.exists() else None
-            data, version = client.get_json(request.url + request.secret, version)
+            if request.is_feed:
+                data, version = client.get_text(request.url), None
+            else:
+                data, version = client.get_json(request.url + request.secret, version)
             if data is NOT_CHANGED and jobs is not None:
                 cache.touch()
             else:

@@ -84,6 +84,9 @@ class SourcesConfig(BaseModel):
     greenhouse: dict[str, str] = {}
     lever: dict[str, str] = {}
     ashby: dict[str, str] = {}
+    keka: dict[str, str] = {}
+    zoho: dict[str, str] = {}
+    teamtailor: dict[str, str] = {}
 
 
 class Weights(BaseModel):
@@ -228,6 +231,7 @@ class Question(BaseModel):
     options: list[str] = []  # What can be chosen. Empty if anything can be typed, or the choices are not known.
     # long: room for several sentences. tick: one box to tick, which often means that you agree to something.
     kind: Literal["text", "long", "choice", "tick"] = "text"
+    many: bool = False  # Several choices can be ticked.
     required: bool = True
 
 
@@ -242,6 +246,15 @@ class FormAnswer(BaseModel):
 
 class FormAnswers(BaseModel):
     answers: list[FormAnswer] = []
+
+
+class WebNote(BaseModel):
+    """A public fact that helps with one question, and the words of the web page that state it."""
+
+    number: int  # Of the question.
+    text: str
+    quote: str
+    url: str
 
 
 # ---------- Activity ----------
@@ -282,6 +295,7 @@ class IntakeState(TypedDict, total=False):
     collected: list[RawJob]
     new_jobs: list[RawJob]
     skipped: list[str]
+    too_old: int  # Posted more than 30 days ago.
     unsuitable: int  # Titles or places that do not fit.
     too_senior: int  # They ask for more experience than you have, or are traineeships.
     left_for_later: int  # Suitable jobs over the limit for one run.
