@@ -691,7 +691,7 @@ def _name(field: _Field) -> str:
 
 
 def _says_same(field: _Field, answer: str) -> bool:
-    """ "Pune, Maharashtra, India" for "Pune", or a phone number or link written in another way."""
+    """ "Jaipur, Rajasthan, India" for "Jaipur", or a phone number or link written in another way."""
     if not field.answered or field.kind in ("yesno", "checkbox"):
         return False
     value, wanted = (re.sub(r"^(?:https? )?(?:www )?", "", plain(each)) for each in (field.value, answer))

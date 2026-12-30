@@ -12,7 +12,7 @@ from roleradar.sources.foundit import choose, read_index, split
 from roleradar.sources.http import JobClient
 
 TODAY = date(2026, 12, 28)
-WANTED = Preferences(titles=["Cloud Engineer"], locations=["Mumbai", "Bangalore"], only_places=True, years=2.8)
+WANTED = Preferences(titles=["Cloud Engineer"], locations=["Mumbai", "Bangalore"], only_places=True, years=3.4)
 COMPANIES = {"tarn", "moss-technologies-limited", "technologies-limited", "reed"}
 PLACES = {"mumbai", "bengaluru-bangalore", "chennai", "nagar", "india", "remote"}
 

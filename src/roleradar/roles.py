@@ -105,7 +105,7 @@ def search_terms(titles: list[str], most: int = 8) -> list[str]:
 
 
 def _job_part(title: str) -> str:
-    """ "DevOps Engineer" from "#12 - DevOps Engineer (Pune)". The whole title if that part says nothing, as in "Engineer II"."""
+    """ "DevOps Engineer" from "#12 - DevOps Engineer (Jaipur)". The whole title if that part says nothing, as in "Engineer II"."""
     parts = re.split(r"\s*[,()\[\]|:]\s*|\s+[-–—]\s*", title)
     job = next((part for part in parts if _words(part) & (_BUILDS | _ADVISES)), title)
     return job if _words(job) - _BUILDS - _ADVISES - _LEVELS else title

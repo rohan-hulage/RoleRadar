@@ -1,0 +1,50 @@
+# Builds and publishes a release. Only a pushed version mark such as v0.1.0 starts it, never a normal push.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # To publish the release.
+      actions: read # To see whether the tests passed.
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: false # Everything in a release is built fresh.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check that this version may be released
+        run: |
+          version="v$(uv version --short)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The mark is $GITHUB_REF_NAME, but the code says $version."
+            exit 1
+          fi
+          passed=$(gh run list --workflow tests.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::The tests have not passed for this commit. Run this job again when they have."
+            exit 1
+          fi
+      - name: Build the files and check them
+        run: |
+          npm --prefix frontend ci
+          uv run --locked python scripts/build_release.py
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" dist/release/* --verify-tag --title "RoleRadar $GITHUB_REF_NAME" --notes-file installers/notes.md

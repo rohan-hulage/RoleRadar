@@ -287,7 +287,7 @@ class Answers:
         return self._schools(name)[1:] if name in _SCHOOL_NAMES else []
 
     def _where_offered(self, options: list[str], name: str) -> str | None:
-        """Where you live, as closely as the form lists it: "Pune", "India", or "Other" in a list of other cities."""
+        """Where you live, as closely as the form lists it: "Jaipur", "India", or "Other" in a list of other cities."""
         for each in dict.fromkeys([name, "State", "Country"]):
             if (place := self._own(each) or self._details.get(each)) and (offered := pick(options, place)):
                 return offered

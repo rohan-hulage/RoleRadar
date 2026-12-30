@@ -1,7 +1,9 @@
 """Builds every file of a release in dist/release. It publishes nothing. Run: uv run python scripts/build_release.py"""
 
+import json
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 from roleradar.upkeep import PYTHON, installed_version
@@ -16,12 +18,28 @@ def run(*command: str | Path) -> str:
     return done.stdout
 
 
+def check(package: Path) -> None:
+    """Stops a release that lacks a licence text, or that has a file besides the code, the scoring rules and the web pages."""
+    with zipfile.ZipFile(package) as files:
+        names = files.namelist()
+        assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names), "RoleRadar's own licence is missing."
+        assert "Copyright" in files.read("roleradar/web/licences/tailwindcss.txt").decode()
+        texts = files.read("roleradar/web/licences/libraries.md").decode()
+    libraries = json.loads((PROJECT / "frontend/package.json").read_text(encoding="utf-8"))["dependencies"]
+    missing = [library for library in libraries if f"## {library} - " not in texts]
+    assert not missing, f"These licence texts are missing: {missing}"
+    expected = ("roleradar/web/index.html", "roleradar/web/assets/", "roleradar/web/licences/", "roleradar/scoring.toml")
+    others = [name for name in names if not name.startswith(expected) and not name.endswith(".py") and ".dist-info/" not in name]
+    assert not others, f"These files do not belong in a release: {others}"
+
+
 def main() -> None:
     shutil.rmtree(RELEASE, ignore_errors=True)
     RELEASE.mkdir(parents=True)
     run("npm", "--prefix", "frontend", "run", "build")
     run("uv", "build", "--quiet", "--wheel", "-o", RELEASE)
     (RELEASE / ".gitignore").unlink(missing_ok=True)  # uv adds one.
+    check(next(RELEASE.glob("*.whl")))
     # The exact versions that the tests ran with, so that a newer library cannot break an old release.
     versions = ("--no-hashes", "--no-annotate", "--no-header", "--output-file", RELEASE / "libraries.txt")
     run("uv", "export", "--quiet", "--locked", "--no-dev", "--no-emit-project", *versions)

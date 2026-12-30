@@ -47,7 +47,7 @@ def test_other_years_are_not_experience(text):
 
 
 def test_jobs_for_another_level_are_left_out():
-    def wrong(title, text="Go", years=2.8):
+    def wrong(title, text="Go", years=2.6):
         return wrong_level(RawJob(title=title, text=text), Preferences(years=years))
 
     assert wrong("Engineer", "4+ years of Go") and not wrong("Engineer", "3+ years of Go")

@@ -69,7 +69,7 @@ def test_the_search_uses_other_names_too():
     ],
 )
 def test_a_job_found_earlier_is_judged_by_what_you_want_now(changes, suits):
-    wanted = Preferences(titles=WANTED, locations=["Pune"], years=2.8, only_places=True)
+    wanted = Preferences(titles=WANTED, locations=["Pune"], years=3.4, only_places=True)
     assert still_suits(match("a", **changes), wanted) is suits
 
 

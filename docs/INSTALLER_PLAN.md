@@ -78,7 +78,7 @@ Each step ends with something to check, and the plan can stop after any of them.
 | 4, done | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). It also installs, updates and removes a copy there | Agent |
 | 5, done | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. GitHub tries both lines after every push. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
 | 6, done | **Licence:** [MIT](../LICENSE). Others may use, change and share the code if they keep the copyright notice | You chose |
-| 7 | **Release on GitHub.** All tests run first, and the package is checked for personal data. It also has to carry the licence texts of React and the other libraries inside its web pages | Agent, after your OK |
+| 7, prepared | **Release on GitHub.** The files of version 0.1.0 are built and checked, but not published. Publishing makes the two lines work for everyone who has them | Agent, after your OK |
 | 8 | **Two friends try it,** one on Mac and one on Windows, while you watch. Fix what confuses them before you send it to more people | You |
 
 **Tried on 30 December 2026** on a Mac, in an empty home folder with a made-up resume: install, welcome page, a real job search, start,
@@ -104,6 +104,14 @@ The Windows line ran the same day on GitHub's Windows computer, and passed the f
 answered, and a second time over the first, which kept the resume. A person has not used it on their own Windows computer yet.
 
 Skills are still recognized only for IT. Other people's jobs are therefore chosen by title and place, and most get the same score.
+
+**Step 7, prepared the same day.** The package holds only the code, the scoring rules, the web pages and licence texts. The web pages contain
+parts of React, React Router, Scheduler and Tailwind CSS, all under the MIT licence, and their texts are now included. The script that builds a
+release stops if one of these texts is missing, or if any other kind of file gets in. The files were also compared with the
+owner's own resume and saved answers, and held no private detail.
+
+GitHub publishes it, in [release.yml](../.github/workflows/release.yml). Only a pushed version mark such as `v0.1.0` starts that job. It stops
+if the mark differs from the version in the code, or if the tests have not passed for that commit. Then it builds the files again and checks them.
 
 ## Email
 

@@ -247,7 +247,7 @@ def test_html_pasted_inside_html_is_also_cleaned():
 
 # ---------- Sources that are searched by title ----------
 
-WANTED = Preferences(titles=["Cloud Engineer"], locations=["Pune"], years=2.8)
+WANTED = Preferences(titles=["Cloud Engineer"], locations=["Pune"], years=3.4)
 HIMALAYAS_JOB = {
     "title": "DevOps Engineer", "companyName": "Tarn", "locationRestrictions": ["Brazil", "Kenya", "Peru", "India"],
     "applicationLink": "https://himalayas.app/companies/tarn/jobs/devops?utm_source=api", "description": BODY,
