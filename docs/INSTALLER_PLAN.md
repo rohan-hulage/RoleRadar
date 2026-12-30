@@ -1,6 +1,6 @@
 # Installer plan
 
-Status: steps 1 to 6 were done on 30 December 2026. Both installer lines passed on GitHub's computers. Nothing has been released.
+Status: steps 1 to 6 were done on 30 December 2026. Both installer lines passed on GitHub's computers. [Releases](https://github.com/rohan-hulage/RoleRadar/releases) shows what is out.
 
 **Goal:** a few people you know, **on Mac or Windows**, can each run their own private copy of RoleRadar, without Git, Node.js or a code editor. There is
 no website, no shared server, and nobody can see another person's data, including you.
@@ -78,7 +78,7 @@ Each step ends with something to check, and the plan can stop after any of them.
 | 4, done | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). It also installs, updates and removes a copy there | Agent |
 | 5, done | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. GitHub tries both lines after every push. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
 | 6, done | **Licence:** [MIT](../LICENSE). Others may use, change and share the code if they keep the copyright notice | You chose |
-| 7, prepared | **Release on GitHub.** The files of version 0.1.0 are built and checked, but not published. Publishing makes the two lines work for everyone who has them | Agent, after your OK |
+| 7 | **Release on GitHub.** Once every test has passed, the version mark `v0.1.0` publishes version 0.1.0. That makes the two lines work for everyone who has them | Agent, after your OK |
 | 8 | **Two friends try it,** one on Mac and one on Windows, while you watch. Fix what confuses them before you send it to more people | You |
 
 **Tried on 30 December 2026** on a Mac, in an empty home folder with a made-up resume: install, welcome page, a real job search, start,
