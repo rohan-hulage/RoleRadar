@@ -3,6 +3,7 @@
 import argparse
 import shutil
 import sys
+import time
 import webbrowser
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from roleradar.background import BackgroundError
 from roleradar.config import SOURCE, data_dir, env_file, own_folder
 
 PORT = 8000
+DELETE_TRIES = 60  # Half a second apart.
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -170,8 +172,15 @@ def _delete_data(folder: Path) -> None:
     if not Gmail(folder).disconnect():
         print("Google could not be told to end the permission to read your email. End it yourself at")
         print("https://myaccount.google.com/connections")
-    shutil.rmtree(folder)
-    print("Your data was deleted.")
+    for _ in range(DELETE_TRIES):
+        try:
+            shutil.rmtree(folder)
+        except PermissionError:  # Windows keeps the files until the program that used them has fully ended.
+            time.sleep(0.5)
+        else:
+            print("Your data was deleted.")
+            return
+    raise BackgroundError(f"Not all of your data could be deleted. Delete this folder yourself: {folder}")
 
 
 def _only_if_installed(instead: str) -> None:

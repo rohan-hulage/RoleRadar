@@ -2,7 +2,6 @@
 
 import base64
 import json
-import stat
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -13,7 +12,7 @@ from roleradar.mail import Gmail, read_alert, read_alerts
 from roleradar.mail.alerts import is_genuine
 from roleradar.mail.gmail import SCOPE, _inbox
 from roleradar.sources import SourceError
-from tests.conftest import ROOT
+from tests.conftest import ROOT, is_private
 
 LINKEDIN = (ROOT / "samples/alerts/linkedin.eml").read_bytes()
 NAUKRI = (ROOT / "samples/alerts/naukri.eml").read_bytes()
@@ -213,7 +212,7 @@ def test_sign_in_asks_for_read_only_access_and_keeps_the_token_private(google):
     assert query["scope"] == ["https://www.googleapis.com/auth/gmail.readonly"]
     assert query["login_hint"] == ["maya@example.com"]
     assert google.gmail.connected and google.gmail.address == "maya@example.com"
-    assert stat.S_IMODE(google.token_file.stat().st_mode) == 0o600
+    assert is_private(google.token_file)
     assert json.loads(google.token_file.read_text()) == {"refresh_token": "r", "address": "maya@example.com"}
 
 
@@ -245,7 +244,7 @@ def test_the_file_from_google_is_all_the_setup_needs(google, tmp_path, monkeypat
         with pytest.raises(ConfigError, match="Desktop app"):
             google.gmail.save_client(wrong)
     google.gmail.save_client(b'{"installed": {"client_id": "from-file", "client_secret": "s", "project_id": "p"}}')
-    assert stat.S_IMODE((tmp_path / "google_client.json").stat().st_mode) == 0o600
+    assert is_private(tmp_path / "google_client.json")
     assert google.connect()["client_id"] == ["from-file"]
     assert google.gmail.connected
 

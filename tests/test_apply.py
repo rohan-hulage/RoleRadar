@@ -2,7 +2,6 @@
 
 import json
 import threading
-import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -306,11 +305,13 @@ def test_answers_to_questions_with_the_same_or_no_name_return_to_their_own_place
 
 def test_the_window_stays_open_while_you_work_on_it(monkeypatch):
     monkeypatch.setattr(agent, "_confirmations", lambda _page: 0)
-    page = SimpleNamespace(url="http://x/form", is_closed=lambda: False, wait_for_timeout=lambda _ms: time.sleep(0.02))
+    clock = [0.0]
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    wait = lambda ms: clock.append(clock.pop() + ms / 1000)  # noqa: E731
+    page = SimpleNamespace(url="http://x/form", is_closed=lambda: False, wait_for_timeout=wait)
     changes = iter([True] * 10)
-    started = time.monotonic()
-    assert not agent._wait_for_confirmation(page, 0, threading.Event(), 0.1, lambda: next(changes, False))
-    assert time.monotonic() - started > 0.28  # Ten changes, and then the time without any.
+    assert not agent._wait_for_confirmation(page, 0, threading.Event(), 2, lambda: next(changes, False))
+    assert clock[0] == 9 * 0.5 + 2  # Until the tenth change, and then the time without any.
 
 
 @pytest.mark.parametrize(

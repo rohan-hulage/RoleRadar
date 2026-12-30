@@ -20,7 +20,7 @@ from roleradar.models import (
 )
 from roleradar.profile import education
 from roleradar.resume import load_resume
-from tests.conftest import ROOT
+from tests.conftest import ROOT, runs_scripts
 from tests.test_claude_code import output
 
 MAYA = load_resume(ROOT / "samples/resumes/maya_backend.docx")
@@ -468,6 +468,7 @@ def test_a_failure_is_explained_and_asked_again_next_time(applications):
     assert len(reader.asked) == 2 and steps[1] == ("think", "Your plan's limit is reached.")
 
 
+@runs_scripts
 def test_claude_code_answers_a_form_without_any_tool(tmp_path):
     reply = 'Here you go: {"answers": [{"number": 1, "answer": "Payment APIs", "quote": "Built payment APIs"}]}'
     program, seen = tmp_path / "claude", tmp_path / "seen.json"
@@ -481,6 +482,7 @@ def test_claude_code_answers_a_form_without_any_tool(tmp_path):
     assert arguments[2].count("</form>") == 1 and "   Choice: B" in arguments[2]  # The question cannot end its own tag.
 
 
+@runs_scripts
 def test_a_look_up_is_told_nothing_about_you_and_keeps_only_real_quotes(tmp_path):
     reply = """NOTE 1: Zed owns two companies.
 QUOTE: Zed owns Alpha and Beta

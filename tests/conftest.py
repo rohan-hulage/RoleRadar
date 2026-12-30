@@ -1,4 +1,6 @@
 import sqlite3
+import stat
+import sys
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -13,6 +15,13 @@ from roleradar.resume import load_resume
 
 ROOT = Path(__file__).parent.parent
 TODAY = date(2026, 12, 25)
+
+runs_scripts = pytest.mark.skipif(sys.platform == "win32", reason="The stand-in program is a script, which Windows cannot run.")
+
+
+def is_private(path: Path) -> bool:
+    """Only you can read it. On Windows this comes from your user folder, and the file itself does not say it."""
+    return sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 @pytest.fixture(autouse=True)

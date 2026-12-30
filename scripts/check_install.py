@@ -134,5 +134,5 @@ if __name__ == "__main__":
     finally:
         log = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "Library/Application Support") / "RoleRadar/roleradar.log"
         if log.is_file():
-            print("--- log\n" + log.read_text(encoding="utf-8", errors="replace")[-4000:])
+            print("--- log\n" + log.read_text(encoding="utf-8", errors="replace")[-1500:])
         shutil.rmtree(EMPTY, ignore_errors=True)

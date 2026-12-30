@@ -244,6 +244,26 @@ def test_remove_keeps_your_data_unless_you_type_delete(home, uv, monkeypatch, ca
     assert cli.main(["remove"]) == 0 and not folder.exists()
 
 
+def test_remove_waits_until_windows_lets_go_of_the_files(home, uv, monkeypatch, capsys):
+    folder, tries, delete = config.data_dir(), [], cli.shutil.rmtree
+
+    def in_use(path):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError("in use")
+        delete(path)
+
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(cli.shutil, "rmtree", in_use)
+    answers(monkeypatch, "y", "DELETE")
+    assert cli.main(["remove"]) == 0 and not folder.exists() and len(tries) == 3
+
+    config.data_dir()
+    monkeypatch.setattr(cli.shutil, "rmtree", lambda path: in_use(tries.clear() or path))
+    answers(monkeypatch, "y", "DELETE")
+    assert cli.main(["remove"]) == 1 and "Delete this folder yourself" in capsys.readouterr().err
+
+
 def test_remove_does_nothing_without_a_yes(home, uv, monkeypatch, capsys):
     def nobody(_question):
         raise EOFError
