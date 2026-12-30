@@ -156,3 +156,7 @@ npm --prefix frontend run dev           # http://localhost:5180, with the app ru
 | `docs/` | Design and setup guides |
 
 [DESIGN.md](docs/DESIGN.md) explains how jobs are found, scored and applied to.
+
+## Licence
+
+[MIT](LICENSE). You may use, change and share the code if you keep the copyright notice. It comes without any warranty.
