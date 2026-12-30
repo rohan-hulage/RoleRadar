@@ -82,11 +82,15 @@ days, and you are never asked to search yourself. See [CLAUDE_SETUP.md](CLAUDE_S
 Whatever you leave empty in Settings comes from the resume: titles from dated jobs (intern titles only if
 there are no others), the city near your name or in your latest job, and skills with evidence.
 
-The newest jobs come first, by posting date. An alert email does not give that date, so its jobs are placed by the day the
+Jobs are listed by posting date, the newest first. An alert email does not give that date, so its jobs are placed by the day the
 email came, and the card says so. If the company's own list has the same job, only that one is shown.
 Foundit does not give a posting date either, but its job numbers go up with time. The latest day that a job can have been posted
-is shown as "about". Jobs with neither date come last. You can also sort by best match, and there jobs from an
-alert email or Adzuna come last, because without a full description they have no score.
+is shown as "about". Jobs with neither date come last. You can choose the order, and it is remembered:
+
+- **Forms to finish first** puts the forms that wait for you on top, and the rest newest first. This is the order at the start.
+- **Newest first** goes by date only.
+- **Best match first** goes by score only. Jobs from an alert email or Adzuna come last, because without a full description they
+  have no score.
 
 Jobs also leave the list once they were posted more than 30 days ago (`MAX_AGE_DAYS` in `intake.py`), except a form that you
 started. If no posting date is known, the day the agent found the job counts. A job from an alert email or a job board gets the
@@ -125,7 +129,7 @@ A job is left for you if any of these is true. The card says which:
 It also stops at a daily limit (50). **Open filled-in form** opens the form in Chrome with your resume attached and
 your details filled in, and you press Submit.
 
-You can take as long as you like. In the job list, forms that you started come first, then those that stopped the agent at a
+You can take as long as you like. With **Forms to finish first**, forms that you started come first, then those that stopped the agent at a
 question, then the others it can fill in for you. The job's card shows the questions that are left. Answer them there, or in
 Chrome:
 

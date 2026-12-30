@@ -82,6 +82,21 @@ export function Jobs() {
 const PAGE_SIZE = 25;
 type Show = "all" | "yours" | "agent" | "near" | "remote";
 
+const better = (a: Job, b: Job) => Number(a.partial) - Number(b.partial) || b.score - a.score;
+/** The jobs come newest first, and jobs that are equal here stay in that order. */
+const ORDERS = {
+  forms: { name: "Forms to finish first", compare: (a: Job, b: Job) => place(a) - place(b) },
+  new: { name: "Newest first", compare: () => 0 },
+  best: { name: "Best match first", compare: better },
+};
+type Order = keyof typeof ORDERS;
+const ORDER_KEY = "jobs-order";
+
+function savedOrder(): Order {
+  const saved = localStorage.getItem(ORDER_KEY);
+  return saved && saved in ORDERS ? (saved as Order) : "forms";
+}
+
 /** Forms that wait for you come first: open or started ones, those that stopped the agent, and those it can fill in. */
 function place(job: Job) {
   if (job.form) return job.form.open ? 0 : job.form.started ? 1 : 2;
@@ -92,7 +107,7 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
   const { jobs } = view;
   const [text, setText] = useState("");
   const [show, setShow] = useState<Show>("all");
-  const [bestFirst, setBestFirst] = useState(false);
+  const [order, setOrder] = useState(savedOrder);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const wanted = text.trim().toLowerCase();
   const isRemote = (job: Job) => job.work_mode === "remote" || /remote/i.test(job.place ?? "");
@@ -108,9 +123,9 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
       fits[show](job) &&
       `${job.title} ${job.company} ${job.place ?? ""} ${job.matched.join(" ")}`.toLowerCase().includes(wanted),
   );
-  const better = (a: Job, b: Job) => Number(a.partial) - Number(b.partial) || b.score - a.score;
-  shown.sort((a, b) => place(a) - place(b) || (bestFirst ? better(a, b) : 0)); // They come newest first.
-  const yours = jobs.filter(fits.yours).length;
+  shown.sort(ORDERS[order].compare);
+  const count = (which: Show) => jobs.filter(fits[which]).length;
+  const yours = count("yours");
   return (
     <section aria-label="Jobs" className="rounded-lg border border-line bg-surface">
       {jobs.length > 0 && (
@@ -135,24 +150,34 @@ function List({ view, onChange }: { view: JobsView; onChange: () => void }) {
           className="field sm:w-64"
         />
         <select aria-label="Show" value={show} onChange={(e) => setShow(e.target.value as Show)} className="field w-auto">
-          <option value="all">All jobs</option>
-          <option value="yours">For you to apply to</option>
-          <option value="agent">The agent will try</option>
-          {view.places.length > 0 && <option value="near">In your city</option>}
-          <option value="remote">Remote</option>
+          <option value="all">All jobs ({jobs.length})</option>
+          <option value="yours">For you to apply to ({yours})</option>
+          <option value="agent">The agent will try ({jobs.length - yours})</option>
+          {view.places.length > 0 && (
+            <option value="near">
+              {view.places.length > 1 ? "In your cities" : "In your city"} ({count("near")})
+            </option>
+          )}
+          <option value="remote">Remote ({count("remote")})</option>
         </select>
         <select
           aria-label="Order"
-          value={bestFirst ? "best" : "new"}
-          onChange={(e) => setBestFirst(e.target.value === "best")}
+          value={order}
+          onChange={(e) => {
+            setOrder(e.target.value as Order);
+            localStorage.setItem(ORDER_KEY, e.target.value);
+          }}
           className="field w-auto"
         >
-          <option value="new">Newest first</option>
-          <option value="best">Best match first</option>
+          {Object.entries(ORDERS).map(([value, { name }]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
         </select>
         <span aria-live="polite" className="text-muted">
           {plural(shown.length, "job")}
-          {shown.some((job) => place(job) < 4) && ". Forms for you to finish come first."}
+          {order === "best" && shown.some((job) => job.partial) && ". Jobs without a score come last."}
         </span>
       </div>
       {!shown.length && (
