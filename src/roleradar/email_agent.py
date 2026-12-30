@@ -69,7 +69,8 @@ class EmailAgent:
         return EmailView(
             state="connected" if connected else "ready" if self.gmail.configured else "not set up",
             address=address,
-            ask=settings.ask_for_email and not connected and address is not None,
+            # A new person is not asked before the one-time setup, which is in Settings.
+            ask=settings.ask_for_email and self.gmail.configured and not connected and address is not None,
             problem=self.problem,
             alerts_every=settings.alerts_every,
             last_alerts=self._log.last("alerts")[1],

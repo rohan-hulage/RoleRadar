@@ -20,7 +20,13 @@ from roleradar.skills import find_skills
 
 _ROLE = re.compile(
     r"\b(?:engineer|developer|programmer|architect|analyst|scientist|manager|designer|consultant|administrator"
-    r"|specialist|tester|lead|director|officer|executive|coordinator|associate|accountant|writer|recruiter)\b",
+    r"|specialist|tester|lead|director|officer|executive|coordinator|associate|accountant|writer|recruiter"
+    # Work outside IT.
+    r"|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|physiotherapist|dietitian|counsell?or|psychologist"
+    r"|teacher|lecturer|professor|tutor|trainer|instructor|principal|librarian|auditor|bookkeeper|cashier|clerk|banker"
+    r"|adviser|advisor|planner|buyer|merchandiser|supervisor|technician|operator|electrician|surveyor|inspector|assistant"
+    r"|representative|receptionist|secretary|(?:insurance|estate|travel|service|support) agent|editor|journalist|reporter|photographer|illustrator|animator|chef|cook"
+    r"|lawyer|advocate|paralegal|strategist|head)\b",
     re.IGNORECASE,
 )
 _SCHOOL = re.compile(r"\b(?:university|institute|college|school|academy|polytechnic|IIT|NIT|IIIT|BITS)\b", re.IGNORECASE)
@@ -74,16 +80,22 @@ def _dated_titles(resume: Resume) -> Iterator[tuple[str, str]]:
     for i, (line, section) in enumerate(zip(resume.lines, sections(resume), strict=True)):
         if section != "experience" or not DATE_RANGE.search(line):
             continue
-        # The title is on the dated line, or on the line just above it.
-        for near in range(i, max(i - 2, -1), -1):
-            part = re.split(r"\s*[,|–—•·@(]\s*|\s+-\s+|\s+at\s+", resume.lines[near])[0].strip()
-            if near not in unsafe and _ROLE.search(part) and len(part.split()) <= 6:
-                yield part, line
-                break
+        # The title is on the dated line, or on the line just above it. It mostly comes first, but some write the company first.
+        near = [resume.lines[n] for n in (i, i - 1) if n >= 0 and n not in unsafe]
+        parts = [re.split(r"\s*[,|–—•·@(]\s*|\s+-\s+|\s+at\s+", text) for text in near]
+        first, later = [each[0].strip() for each in parts], [part.strip() for part in parts[0][1:]] if parts else []
+        titles = [part for part in first if _ROLE.search(part)] + [part for part in later if _is_surely_a_title(part)]
+        if title := next((part for part in titles if len(part.split()) <= 6), None):
+            yield title, line
+
+
+def _is_surely_a_title(part: str) -> bool:
+    """For text that does not come first. "Marketing Manager" is one, and "for nurse training" is not."""
+    return part[:1].isupper() and any(role.end() == len(part) for role in _ROLE.finditer(part))
 
 
 def current_job(resume: Resume) -> tuple[str, str] | None:
-    """The title and company of the job you have now, if the resume writes them as "Title, Company, dates".
+    """The title and company of the job you have now, if the resume writes them on one line with the dates.
 
     None if you left your last job, or if it is not clear which part is which.
     """
@@ -96,6 +108,8 @@ def current_job(resume: Resume) -> tuple[str, str] | None:
         parts = [part for part in parts if part and not cities_in(part)]
         if len(parts) == 2 and _ROLE.search(parts[0]) and not _ROLE.search(parts[1]):
             return parts[0], parts[1]
+        if len(parts) == 2 and _is_surely_a_title(parts[1]) and not _ROLE.search(parts[0]):  # Some write the company first.
+            return parts[1], parts[0]
         return None
     return None
 

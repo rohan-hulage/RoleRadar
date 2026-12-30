@@ -832,8 +832,10 @@ def test_the_agent_asks_before_reading_the_inbox_in_your_resume(client):
     assert "shows no email address" in client.post("/api/email/connect").json()["detail"]
     client.put("/api/resumes/maya.docx", content=BACKEND)
     asked = client.get("/api/email").json()
-    assert (asked["state"], asked["address"], asked["ask"]) == ("not set up", "maya@example.com", True)
+    assert (asked["state"], asked["address"], asked["ask"]) == ("not set up", "maya@example.com", False)
     assert "one-time setup" in client.post("/api/email/connect").json()["detail"]
+    client.put("/api/email/client", content=b'{"installed": {"client_id": "id", "client_secret": "s"}}')
+    assert client.get("/api/email").json()["ask"] is True
     opened_before = client.get("/api/settings").json()["settings"]
     assert client.post("/api/email/decline").json()["ask"] is False
     client.put("/api/settings", json=opened_before)  # Saving other settings does not bring the question back.

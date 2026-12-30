@@ -6,16 +6,22 @@ from functools import lru_cache
 # A title that names one of these is that job and nothing else: "Sales Engineer, Cloud" is a sales job.
 _ONLY = {
     "sales": r"(?:pre-?)?sales|gtm|go-to-market|account (?:executive|manager)|business development|customer success"
-    r"|solutions? (?:engineer|consultant)|marketing|seo",
+    r"|solutions? (?:engineer|consultant)",
+    "marketing": r"marketing|seo",
     "teaching": r"trainer|instructor|teacher|tutor|faculty|annotat\w*|reviewer|evaluat\w*|rater",
+    "nursing": r"nurses?|nursing",
     "testing": r"test\w*|qa|sdet|quality",
-    "machines": r"plc|scada|mechanical|electrical|hardware|firmware|embedded|civil",
+    "mechanical": r"mechanical",
+    "electrical": r"electrical|plc|scada",
+    "hardware": r"hardware|firmware|embedded",
+    "civil": r"civil",
     "business software": r"salesforce|sap|oracle|servicenow|workday|netsuite|dynamics|power ?bi|power apps",
 }
 # These count only in the job itself: "AI Engineer - Finance" builds AI, but a "Finance Analyst" does not.
 _ONLY_AS_THE_JOB = {
     "management": r"manager|management|director|head of|vice president|vp|chief|scrum master|coordinator",
-    "finance": r"audit\w*|finance|financial|accountant|payroll|tax|legal",
+    "finance": r"audit\w*|finance|financial|accountant|payroll|tax",
+    "legal": r"legal",
     "hiring": r"recruit\w*|talent|human resources|hr",
     "data": r"data|analytics|scientist|database|dba",
     "design": r"designer|ux|creative|editor|animator|illustrator",
@@ -33,6 +39,8 @@ _ALSO = {
 }
 # In "Software Engineer, DevOps" the last word is the job, but in "Software Engineer, AI Tools" it is the product.
 _AFTER_COMMA = re.compile(r"\b(?:dev ?ops|devsecops|sre|site reliability|(?:cloud )?infrastructure)\b", re.IGNORECASE)
+# Two jobs of these kinds may have nothing else in common, as a Project Manager and an Office Manager. So their words decide.
+_WIDE = {"management", "business software"}
 _APART = ("mobile", "frontend")  # Different work from other software jobs.
 
 _BUILDS = {"engineer", "engineers", "developer", "developers", "administrator", "admin", "architect", "programmer",
@@ -56,7 +64,7 @@ def kinds(title: str) -> set[str]:
     """Empty if the title does not say, as in "Consultant"."""
     job = _job_part(title)
     if only := _find(_ONLY, title) | _find(_ONLY_AS_THE_JOB, job):
-        return only
+        return only - _WIDE or only  # A "Marketing Manager" does marketing.
     found = _find(_ALSO, job)
     return found | {"cloud"} if _AFTER_COMMA.search(title) else found
 
@@ -64,6 +72,7 @@ def kinds(title: str) -> set[str]:
 def role_fit(job_title: str, wanted: str) -> float:
     """From 0, a different job, to 1, every word of the title you want."""
     offered, asked = _words(_job_part(job_title)), _words(wanted)
+    asked = asked - {"senior", "sr", "junior", "jr"} or asked  # A "Senior Merchandiser" can also do a "Merchandiser" job.
     shared = len(asked & offered) / max(1, len(asked))
     job, yours = kinds(job_title), kinds(wanted)
     if not job or not yours:
@@ -75,7 +84,7 @@ def role_fit(job_title: str, wanted: str) -> float:
     advises = bool(asked & _BUILDS) and bool(offered & _ADVISES) and not offered & _BUILDS
     if advises and not asked - _BUILDS <= offered:
         return 0.0
-    return max(shared, SAME_KIND)
+    return max(shared, SAME_KIND) if job & yours - _WIDE else shared
 
 
 def names_a_job(text: str) -> bool:

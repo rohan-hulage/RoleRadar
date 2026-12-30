@@ -1,6 +1,6 @@
 # Installer plan
 
-Status: steps 1 to 4 were built on 30 December 2026. Nothing has been released.
+Status: steps 1 to 5 were built on 30 December 2026. The Windows line has not run on a Windows computer yet. Nothing has been released.
 
 **Goal:** a few people you know, **on Mac or Windows**, can each run their own private copy of RoleRadar, without Git, Node.js or a code editor. There is
 no website, no shared server, and nobody can see another person's data, including you.
@@ -47,8 +47,24 @@ Before anything was run on Windows, the code and the libraries were searched for
 | Work | Small | Much larger, and separate for Mac and Windows |
 | Feels like | A technical step, once | A normal app |
 
-There is one line for Mac and one for Windows. It would download the installer from this project's GitHub page. The installer gets Python by itself, with
-[uv](https://docs.astral.sh/uv/).
+There is one line for Mac and one for Windows. **They work only after the first release (step 7).** Each downloads the installer from this
+project's GitHub page. The installer gets Python by itself, with [uv](https://docs.astral.sh/uv/).
+
+Mac, in Terminal:
+
+```bash
+curl -LsSf https://github.com/rohan-hulage/RoleRadar/releases/latest/download/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/rohan-hulage/RoleRadar/releases/latest/download/install.ps1 | iex"
+```
+
+Pasting the line again repairs the program and keeps the data. The installer needs no administrator password. It takes about 700 MB, of
+which 260 MB are uv's saved downloads. `uv run python scripts/build_release.py` builds every file of a release in `dist/release` and
+publishes nothing.
 
 ## Steps
 
@@ -60,7 +76,7 @@ Each step ends with something to check, and the plan can stop after any of them.
 | 2, done | **Safe first start.** Applying by itself is off until the person turns it on. A short welcome page asks for the resume and the choice | Agent |
 | 3, done | **Commands** to start at login, stop, update and remove it, on Mac and Windows. Removing asks before it deletes any data | Agent |
 | 4, done | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). It also installs, updates and removes a copy there | Agent |
-| 5 | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
+| 5, built | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. The Windows line is tried by GitHub after the next push. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
 | 6 | **Licence.** Without one, others have no formal permission to use the code | You choose |
 | 7 | **Release on GitHub.** All tests run first, and the package is checked for personal data | Agent, after your OK |
 | 8 | **Two friends try it,** one on Mac and one on Windows, while you watch. Fix what confuses them before you send it to more people | You |
@@ -72,11 +88,25 @@ stop, start at login (the file only, without logging in again), update, a broken
 stopped near the end, and passed after removing was made to wait until Windows lets go of the files. Not tried on Windows: a real login, a real
 job search, an antivirus program, and a person using it.
 
+**Step 5, tried the same day** on a Mac: the line was pasted into a terminal with an empty home folder and no uv. It took half a minute.
+Pasting it again kept the resume and the jobs. Five made-up people outside IT (an accountant, a nurse, a marketing manager, a teacher and a
+mechanical engineer) each had their titles and places read from the resume, and got jobs from real searches. Nothing was sent. In the last
+run, all 100 jobs belonged to one of their fields. This led to four repairs:
+
+| Found | Now |
+|---|---|
+| A new terminal window did not know the command `roleradar` | The installer adds it |
+| Titles such as Staff Nurse, or a company written before the title, were not read | They are read |
+| A marketing manager was offered any manager's job, such as Audit Manager | The kind of work has to match too |
+| The page asked for email access before Google was set up | It asks only after the setup, which stays in Settings |
+
+Skills are still recognized only for IT. Other people's jobs are therefore chosen by title and place, and most get the same score.
+
 ## Email
 
 Reading job alerts needs Google's permission, which is the hardest part of the setup. **Leave it out of the first version.** The app
-works without it, and alert emails can still be added as files. Until
-then, the Jobs page should not ask a new person for it. Later there are two ways:
+works without it, and alert emails can still be added as files. The
+Jobs page does not ask a new person for it. Later there are two ways:
 
 | | You add friends to your Google app | Each person makes their own |
 |---|---|---|

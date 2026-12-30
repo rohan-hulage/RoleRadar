@@ -32,7 +32,7 @@ _SENTENCE = re.compile(r"(?<=[.;!?])\s+|\bbut\b", re.IGNORECASE)
 
 HEADINGS = {
     "experience": re.compile(
-        r"^(?:work |professional |relevant |employment |career )?(?:experience|employment|history|work history)\W*$", re.I
+        r"^(?:work |professional |relevant |employment |career |teaching |clinical |industry )?(?:experience|employment|history|work history)\W*$", re.I
     ),
     "other": re.compile(
         r"^(?:education|(?:technical |key |core )?skills|projects|personal projects|certifications?"
@@ -45,7 +45,7 @@ _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct n
 _MONTH = r"(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+|(\d{1,2})/)?"
 _YEAR = r"((?:19|20)\d\d)"
 DATE_RANGE = re.compile(
-    rf"\b{_MONTH}{_YEAR}\s*(?:-|–|—|to)\s*(?:{_MONTH}{_YEAR}|(present|current|now|today))\b", re.IGNORECASE
+    rf"\b{_MONTH}{_YEAR}\s*(?:-|–|—|to|till)\s*(?:{_MONTH}{_YEAR}|(present|current|now|today|(?:till )?date|till now))\b", re.IGNORECASE
 )
 _STATED_YEARS = re.compile(r"\b(\d{1,2}(?:\.\d)?)\+?\s*(?:years|yrs)\b.{0,40}\bexperience\b", re.IGNORECASE)
 

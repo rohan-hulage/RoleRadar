@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, type Application, type EmailView, type Every } from "./api";
 import { useAction, useApi, useStartRun } from "./hooks";
-import { Button, daysSince, ErrorNote, Notice, Section, showDate, showTime } from "./ui";
+import { Button, daysSince, ErrorNote, Guide, Notice, Section, showDate, showTime } from "./ui";
 
 const NEWS_DAYS = 14;
 const HOW_OFTEN: Record<Every, string> = {
@@ -49,9 +49,6 @@ export function EmailPermission() {
           It can only read. It cannot send, change or delete email, and never sees your password. You can stop it at any
           time in Settings.
         </p>
-        {data.state === "not set up" && (
-          <p className="text-muted">Google needs a one-time setup first. Choose Allow to see the steps.</p>
-        )}
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button kind="main" disabled={busy} onClick={allow}>
@@ -201,8 +198,8 @@ function Setup(props: { address: string | null; busy: boolean; onFile: (file: Fi
         </li>
         <li>
           <Google path="auth/audience">Open Audience</Google>, choose Add users, and add the same Gmail address. Google
-          then ends the permission after 7 days, so the agent asks you again each week. docs/EMAIL.md says how to avoid
-          that.
+          then ends the permission after 7 days, so the agent asks you again each week.{" "}
+          <Guide name="EMAIL">How to avoid that</Guide>.
         </li>
         <li>
           <Google path="auth/clients">Open Clients</Google> and choose Create client. Choose Desktop app as the type, create it, then choose

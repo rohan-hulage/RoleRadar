@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import { type AnswersView, api, type Every, type Settings as Data, type SettingsView, WORK_MODES } from "../api";
 import { EmailSettings } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
-import { Button, Empty, ErrorNote, Loading, Notice, Page, plural, Section, words } from "../ui";
+import { Button, Empty, ErrorNote, Guide, Loading, Notice, Page, plural, Section, words } from "../ui";
 
 export function Settings() {
   const { data, error, reload } = useApi<SettingsView>("/settings");
@@ -16,7 +16,7 @@ export function Settings() {
             <Notice>
               Scores are rough, because jobs are read with simple rules and not by Claude.{" "}
               {!data.looks_up_pay && "The agent cannot look up salaries for new jobs, or ask Claude about form questions, until Claude Code is installed. "}
-              See docs/CLAUDE_SETUP.md.
+              <Guide name="CLAUDE_SETUP">How to set that up</Guide>.
             </Notice>
           )}
           <Resumes resumes={data.resumes} onChange={reload} />

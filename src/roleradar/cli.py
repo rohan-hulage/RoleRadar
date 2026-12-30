@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         match chosen.command:
             case "start":
-                start(folder, chosen.port or background.last_port(folder) or PORT)
+                start(folder, chosen.port or background.free_port(background.last_port(folder) or PORT))
             case "stop":
                 stop(folder)
             case "status":

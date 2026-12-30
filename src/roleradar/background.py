@@ -68,6 +68,11 @@ def port_is_taken(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
+def free_port(wanted: int) -> int:
+    """The wanted one, or the next that no program uses."""
+    return next((port for port in range(wanted, wanted + 20) if not port_is_taken(port)), wanted)
+
+
 def _lock(folder: Path) -> sqlite3.Connection | None:
     lock = sqlite3.connect(folder / "running.db", isolation_level=None, timeout=0)
     try:

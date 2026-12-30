@@ -60,8 +60,9 @@ days. The run is on the Activity page if it found something, and Settings shows 
 2. Skip jobs already seen, applied to, hidden, repeated or expired, and those posted more than 30 days ago.
 3. Shortlist in plain Python (`roles.py`, `places.py`).
    - **Title:** the same kind of work as one of yours. A Cloud Engineer also gets DevOps, site reliability and
-     platform jobs, but not sales, testing, audit or frontend jobs that only mention the cloud. Unless you set titles
-     yourself, 4 shared skills are also enough.
+     platform jobs, but not sales, testing, audit or frontend jobs that only mention the cloud. Managing alone is no
+     kind of work: a Marketing Manager does not get Audit Manager jobs. Unless you set titles yourself, 4 shared
+     skills are also enough.
    - **Place:** jobs tied to another country are left out. If you set places yourself, so are jobs tied to another
      city. Remote jobs stay. Misspelled cities are understood.
 4. Leave out jobs that ask for over 1 year more experience than the resume shows, and traineeships if you have worked

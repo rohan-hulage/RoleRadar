@@ -13,6 +13,7 @@ from pathlib import Path
 
 from roleradar.background import BackgroundError
 
+PYTHON = "3.15"  # The version that the tests run with. The installers use it too.
 PROJECT = "https://github.com/rohan-hulage/RoleRadar"
 NEWEST = "https://api.github.com/repos/rohan-hulage/RoleRadar/releases/latest"
 HEADERS = {"User-Agent": "personal-job-search/1.0", "Accept": "application/vnd.github+json"}
@@ -87,7 +88,7 @@ def find_uv() -> str:
 
 def install_command(release: Release) -> list[str]:
     tested = ["--constraints", release.libraries] if release.libraries else []
-    return [find_uv(), "tool", "install", "--force", *tested, release.package]
+    return [find_uv(), "tool", "install", "--force", "--managed-python", "--python", PYTHON, *tested, release.package]
 
 
 def remove_command() -> list[str]:

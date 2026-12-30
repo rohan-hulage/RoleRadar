@@ -15,7 +15,7 @@ emails, add one as an `.eml` file so the reader can be fixed.
 
 ## Your permission
 
-The agent asks on the Jobs and Applied pages: **May the email agent read your email?**
+After the one-time setup in Settings, the agent asks on the Jobs and Applied pages: **May the email agent read your email?**
 
 - **Allow** takes you to Google's page, where you give the permission. The first check starts right after that.
 - **Not now** hides the question. You can still allow it later in **Settings**.

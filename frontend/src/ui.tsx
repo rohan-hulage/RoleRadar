@@ -52,6 +52,16 @@ export function Notice({ children }: { children: ReactNode }) {
   return <div className="rounded-md bg-warn px-4 py-3 text-sm wrap-anywhere">{children}</div>;
 }
 
+/** A guide on the project's page, because an installed copy does not have the files. */
+export function Guide({ name, children }: { name: string; children: ReactNode }) {
+  const url = `https://github.com/rohan-hulage/RoleRadar/blob/main/docs/${name}.md`;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+      {children}
+    </a>
+  );
+}
+
 export const Loading = () => <p className="text-muted">Loading…</p>;
 export const Empty = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted">{children}</p>;
 

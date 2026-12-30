@@ -71,3 +71,26 @@ def test_the_search_uses_other_names_too():
 def test_a_job_found_earlier_is_judged_by_what_you_want_now(changes, suits):
     wanted = Preferences(titles=WANTED, locations=["Pune"], years=2.8, only_places=True)
     assert still_suits(match("a", **changes), wanted) is suits
+
+
+@pytest.mark.parametrize(
+    ("wanted", "yes", "no"),
+    [
+        ("Digital Marketing Manager", ["Marketing Manager", "SEO Executive"], ["Project Manager", "Audit Manager", "Business Development Manager"]),
+        ("Mechanical Design Engineer", ["Senior Mechanical Engineer", "Mechanical Engineer"], ["Civil Engineer", "Firmware Engineer", "Electrical Engineer"]),
+        ("Senior Accountant", ["Accountant", "Tax Analyst"], ["Legal Counsel", "Account Executive", "Staff Nurse"]),
+        ("Staff Nurse", ["Senior Staff Nurse", "Nurse"], ["Staff Engineer", "Primary Teacher"]),
+        ("Senior Merchandiser", ["Merchandiser"], ["Senior Buyer"]),
+        ("Primary Teacher", ["Maths Teacher"], ["Primary Care Nurse"]),
+        ("Project Manager", ["Senior Project Manager"], ["Marketing Manager", "Restaurant Manager"]),
+        ("SAP Consultant", ["SAP FICO Consultant"], ["Salesforce Consultant"]),
+    ],
+)
+def test_work_outside_it(wanted, yes, no):
+    assert [title for title in [*yes, *no] if fits(title, [wanted])] == yes
+
+
+def test_a_manager_of_something_else_does_other_work():
+    wanted = ["Digital Marketing Manager"]
+    assert all(is_other_work(title, wanted) for title in ("Audit Manager", "Product Manager", "Sales Manager"))
+    assert not is_other_work("Marketing Lead", wanted)

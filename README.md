@@ -74,8 +74,8 @@ No keys or accounts are needed to start. Press Ctrl+C to stop. If port 8000 is i
 
 Put `uv run` in front when you run it from its code, as above. Only one copy can use the same data at a time.
 
-There is no installer or release yet. [INSTALLER_PLAN.md](docs/INSTALLER_PLAN.md) says what is left. GitHub tries the
-commands on its own Windows and Mac computers after each push. No person has used it on Windows yet.
+The installers for Mac and Windows are built, but nothing is released yet, so they cannot be used. [INSTALLER_PLAN.md](docs/INSTALLER_PLAN.md)
+says what is left. GitHub tries the commands on its own Windows and Mac computers after each push. No person has used it on Windows yet.
 
 ## Optional setup
 

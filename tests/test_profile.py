@@ -4,7 +4,7 @@ import pytest
 
 from roleradar.intake import shortlist
 from roleradar.models import Preferences, RawJob, Resume
-from roleradar.profile import from_resumes, with_resume
+from roleradar.profile import current_job, from_resumes, with_resume
 
 
 def resume(*experience, header=("Asha Rao", "Bangalore, India | asha@example.com")):
@@ -16,6 +16,27 @@ def test_titles_places_and_skills_are_read():
     assert found.titles == ["Software Engineer", "Data Engineer"]
     assert found.locations == ["Bengaluru", "Bangalore"]
     assert found.skills == ["Python", "SQL", "AWS", "React", "Docker"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "titles", "now"),
+    [
+        (["Staff Nurse - Harbour Hospital, Kochi", "Jan 2020 – Present"], ["Staff Nurse"], None),
+        (["Kitebird Media | Marketing Manager | 03/2022 - Present"], ["Marketing Manager"], ("Marketing Manager", "Kitebird Media")),
+        (["Maths Teacher, Banyan School, June 2019 to till date"], ["Maths Teacher"], ("Maths Teacher", "Banyan School")),
+        (["Senior Accountant, Bluefern, 2021 till date"], ["Senior Accountant"], ("Senior Accountant", "Bluefern")),
+        (["Sales Executive", "Copperleaf Foods | Chennai | 2020 - Present"], ["Sales Executive"], None),
+        (["Harbour Trust, for nurse training, 2020 - Present", "Harbour Trust, Nurse Training, 2019 - 2020"], [], None),  # Not titles.
+    ],
+)
+def test_titles_outside_it_and_other_ways_to_write_them(lines, titles, now):
+    read = resume(*lines)
+    assert from_resumes([read]).titles == titles and current_job(read) == now
+
+
+def test_teaching_experience_is_work_experience():
+    lines = ["Farah Sheikh", "Teaching Experience", "Primary Teacher, Little Acorns, 2016 to 2019", "Education", "B.Ed, 2015"]
+    assert from_resumes([Resume(name="cv", lines=lines)]).titles == ["Primary Teacher"]
 
 
 def test_intern_titles_are_used_only_if_there_is_nothing_else():

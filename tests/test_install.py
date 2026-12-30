@@ -118,6 +118,16 @@ def test_another_program_on_the_port_is_explained(tmp_path, monkeypatch, capsys)
             assert f"roleradar {command} --port {port + 1}" in capsys.readouterr().err
 
 
+def test_without_a_port_the_next_free_one_is_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROLERADAR_DATA_DIR", str(tmp_path))
+    chosen = []
+    monkeypatch.setattr(cli, "start", lambda _folder, port: chosen.append(port))
+    monkeypatch.setattr(background, "port_is_taken", lambda port: port in (8000, 8001))
+    cli.main(["start"])
+    cli.main(["start", "--port", "8000"])  # Your own choice is not changed. If it is taken, you are told.
+    assert chosen == [8002, 8000]
+
+
 # ---------- Start at login ----------
 
 
@@ -176,6 +186,17 @@ class FakeRegistry:
         del self.values[name]
 
 
+# ---------- The installers ----------
+
+
+@pytest.mark.parametrize("name", ["install.sh", "install.ps1"])
+def test_the_installers_use_the_same_files_and_python_as_an_update(name):
+    script = (ROOT / "installers" / name).read_text(encoding="ascii")  # Older versions of PowerShell read other letters wrongly.
+    assert f"{upkeep.PROJECT}/releases/download/v" in script and "libraries.txt" in script
+    assert "--force --managed-python --python" in script and "@PYTHON@" in script
+    assert f'python-version: "{upkeep.PYTHON}"' in (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+
+
 # ---------- Update ----------
 
 
@@ -201,7 +222,8 @@ def test_update_copies_your_data_first(home, uv, monkeypatch, capsys):
     answers(monkeypatch, "no", "y", "y")
     assert cli.main(["update"]) == 0 and uv == [] and "Nothing was changed" in capsys.readouterr().out
     assert cli.main(["update"]) == 0
-    assert uv == [["uv", "tool", "install", "--force", "--constraints", "libraries.txt", "new.whl"]]  # It was not running.
+    python = ["--managed-python", "--python", upkeep.PYTHON]
+    assert uv == [["uv", "tool", "install", "--force", *python, "--constraints", "libraries.txt", "new.whl"]]  # It was not running.
     assert (folder / "backup/app.db").read_text() == "yours" and not (folder / "backup/cache").exists()
     (folder / "app.db").write_text("newer")
     cli.main(["update"])
