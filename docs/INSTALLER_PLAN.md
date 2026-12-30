@@ -1,6 +1,6 @@
 # Installer plan
 
-Status: steps 1 to 3 were built on 30 December 2026. Nothing has been released.
+Status: steps 1 to 4 were built on 30 December 2026. Nothing has been released.
 
 **Goal:** a few people you know, **on Mac or Windows**, can each run their own private copy of RoleRadar, without Git, Node.js or a code editor. There is
 no website, no shared server, and nobody can see another person's data, including you.
@@ -29,7 +29,7 @@ With the scoring rules added, the installed copy answered normally. It takes abo
 
 ### Windows
 
-The app has never been run on Windows. The code and the libraries were searched for problems:
+Before anything was run on Windows, the code and the libraries were searched for problems:
 
 | Checked | Result |
 |---|---|
@@ -37,7 +37,7 @@ The app has never been run on Windows. The code and the libraries were searched 
 | Libraries with parts made for each system | The ones checked have a Windows version |
 | Files with your Google permission | A Mac hides them from other users of the computer by file rights, which Windows ignores. The data folder must be inside the person's own Windows profile, which is private to them |
 | Start at login | Works differently, so it needs its own code |
-| The Chrome window for forms | Should work the same, but this has to be tried |
+| The Chrome window for forms | All form tests passed in Chrome on Windows |
 
 ## Which kind of installer
 
@@ -59,15 +59,18 @@ Each step ends with something to check, and the plan can stop after any of them.
 | 1, done | **Complete package.** Pages and scoring rules inside, and one fixed data folder for each system. Your own copy keeps its data where it is | Agent |
 | 2, done | **Safe first start.** Applying by itself is off until the person turns it on. A short welcome page asks for the resume and the choice | Agent |
 | 3, done | **Commands** to start at login, stop, update and remove it, on Mac and Windows. Removing asks before it deletes any data | Agent |
-| 4 | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). This is the first real check on Windows, so expect some fixes | Agent, after your OK to push |
+| 4, done | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). It also installs, updates and removes a copy there | Agent |
 | 5 | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
 | 6 | **Licence.** Without one, others have no formal permission to use the code | You choose |
 | 7 | **Release on GitHub.** All tests run first, and the package is checked for personal data | Agent, after your OK |
 | 8 | **Two friends try it,** one on Mac and one on Windows, while you watch. Fix what confuses them before you send it to more people | You |
 
 **Tried on 30 December 2026** on a Mac, in an empty home folder with a made-up resume: install, welcome page, a real job search, start,
-stop, start at login (the file only, without logging in again), update, a broken update, and removal. On Windows nothing was tried.
-There, updating and removing need a second window, because Windows does not let a program replace itself. Step 4 must test this.
+stop, start at login (the file only, without logging in again), update, a broken update, and removal.
+
+**Tried by GitHub the same day** on Windows: the same steps without a job search, and the command that Windows runs at login. The first run
+stopped near the end, and passed after removing was made to wait until Windows lets go of the files. Not tried on Windows: a real login, a real
+job search, an antivirus program, and a person using it.
 
 ## Email
 
