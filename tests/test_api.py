@@ -118,6 +118,13 @@ def test_new_preferences_change_the_list_at_once_and_start_a_search(ready):
     assert (view["places"], view["only_places"]) == (["Hyderabad"], True)
 
 
+def test_searches_on_other_sites_use_your_experience(ready):
+    years = ready.get("/api/jobs").json()["your_years"]
+    links = ready.get("/api/site-links", params={"title": "Cloud Engineer", "place": "Chennai"}).json()
+    assert [link["site"] for link in links] == ["Naukri", "LinkedIn", "Indeed", "Instahyre"]
+    assert f"experience={round(years)}&" in links[0]["url"] and "chennai" in links[0]["url"]
+
+
 def test_the_newest_jobs_come_first(client, monkeypatch):
     day = lambda ago: date.today() - timedelta(days=ago)  # noqa: E731
     dates = {"Old": {"posted_on": day(9)}, "New": {"posted_on": day(0)}, "Alert": {"emailed_on": day(3)}, "Unknown": {}}

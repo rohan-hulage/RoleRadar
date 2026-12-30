@@ -62,6 +62,13 @@ export interface JobsView {
   jobs: Job[];
 }
 
+/** A search on a job site, already filtered. */
+export interface SiteLink {
+  site: string;
+  url: string;
+  filters: string[];
+}
+
 export const STATES = ["applied", "interview", "offer", "rejected"] as const;
 export type State = (typeof STATES)[number];
 export interface Application {

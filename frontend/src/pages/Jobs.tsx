@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api, isActive, type Job, type JobsView, type Run } from "../api";
+import { api, isActive, type Job, type JobsView, type Run, type SiteLink } from "../api";
 import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
@@ -74,8 +74,52 @@ export function Jobs() {
           </Link>
         </Notice>
       ))}
+      {data && data.titles.length > 0 && data.places.length > 0 && <OtherSites titles={data.titles} places={data.places} />}
       {data && <List view={data} onChange={reload} />}
     </Page>
+  );
+}
+
+/** Sites that the agent may not search. A click opens their own search, already filtered. */
+function OtherSites({ titles, places }: { titles: string[]; places: string[] }) {
+  const [chosenTitle, setTitle] = useState("");
+  const [chosenPlace, setPlace] = useState("");
+  const title = titles.includes(chosenTitle) ? chosenTitle : (titles[0] ?? ""); // Settings may have changed since.
+  const place = places.includes(chosenPlace) ? chosenPlace : (places[0] ?? "");
+  const links = useApi<SiteLink[]>(`/site-links?${new URLSearchParams({ title, place })}`);
+  const byYears = links.data?.filter(({ filters }) => filters.some((text) => text.includes("experience"))).map(({ site }) => site) ?? [];
+  return (
+    <section aria-labelledby="other-sites" className="space-y-3 rounded-lg border border-line bg-surface px-5 py-4 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 id="other-sites" className="text-base font-semibold">
+          Search other sites
+        </h2>
+        <select aria-label="Job title" value={title} onChange={(e) => setTitle(e.target.value)} className="field w-auto">
+          {titles.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <select aria-label="City" value={place} onChange={(e) => setPlace(e.target.value)} className="field w-auto">
+          {places.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </div>
+      <ErrorNote>{links.error}</ErrorNote>
+      <ul className="flex flex-wrap gap-3">
+        {links.data?.map(({ site, url, filters }) => (
+          <li key={site}>
+            <a href={url} target="_blank" rel="noopener noreferrer" title={`Filtered by ${filters.join(", ")}`} className={buttonStyle()}>
+              {site}
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p className="text-muted">
+        The agent may not search these sites, so they open in your browser, filtered by title and city.
+        {byYears.length > 0 && ` ${byYears.join(" and ")} also ${byYears.length > 1 ? "use" : "uses"} your experience.`}
+      </p>
+    </section>
   );
 }
 

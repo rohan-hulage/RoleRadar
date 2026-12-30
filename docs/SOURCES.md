@@ -30,7 +30,7 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | [Cutshort](https://cutshort.io/terms) | Its terms forbid scraping, and its API is only for companies that hire. Alert emails instead |
 | [Hirist](https://www.hirist.tech/terms), [iimjobs](https://www.iimjobs.com/terms) | Their terms forbid getting around what they use to keep robots out. Alert emails from Hirist instead |
 | [Wellfound](https://wellfound.com/terms) | Its terms forbid automated collection. Alert emails instead |
-| Instahyre | It refuses programs, even for its terms page. Alert emails instead |
+| [Instahyre](https://www.instahyre.com/terms/) | Its terms forbid crawling and scraping, and it refuses programs. Alert emails instead |
 | [Apna](https://apna.co/terms-and-conditions), [Weekday](https://www.weekday.works/terms-of-service-candidates-and-referrers), [Arc](https://arc.dev/terms), [Work at a Startup](https://www.ycombinator.com/legal/) | Their terms forbid robots, or automated access without permission |
 | Internshala, Glassdoor | Their robots.txt blocks AI agents, or their search pages |
 | Shine, TimesJobs | They block automated tools |
@@ -49,6 +49,20 @@ check again before relying on this. This is a reading of the terms, not legal ad
 | The Muse, Working Nomads | Their terms could not be read automatically, so they were not approved |
 
 Alert emails are explained in [EMAIL.md](EMAIL.md). If you apply on one of these sites, add the job on the Applied page.
+
+## Searches that you open yourself
+
+The Jobs page has a button each for Naukri, LinkedIn, Indeed and Instahyre. It is a plain link that opens the site's own search in
+your browser. The app does not open it or read the result, so these jobs are not added to your list.
+
+| Site | Filters in the link |
+|---|---|
+| Naukri | Title, city, experience, last 30 days, newest first |
+| LinkedIn | Title, city, last 7 days. It ignores experience, and does not strictly sort by date |
+| Indeed | Title, city, last 14 days, newest first. It has no filter for years |
+| Instahyre | Title, city, experience. No filter by date was found |
+
+Checked in a browser on 30 December 2026. The sites do not document these links, so they can change.
 
 ## Adding Adzuna
 

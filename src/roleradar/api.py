@@ -52,6 +52,7 @@ from roleradar.profile import from_resumes, with_resume
 from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
+from roleradar.site_links import SiteLink, site_links
 from roleradar.sources import Collected, adzuna_key
 from roleradar.sources.boards import HIRING_SYSTEMS
 from roleradar.sources.companies import INDIA
@@ -582,6 +583,11 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
             next_search=searched + PERIODS[every] if searched and every in PERIODS else None,
             jobs=[services.row(match, preferences.locations, autopilot) for match in newest_first(services.open_jobs())],
         )
+
+    @app.get("/api/site-links")
+    def links(title: str, place: str) -> list[SiteLink]:
+        """Searches on sites that the agent may not search. You open them yourself."""
+        return site_links(title, place, services.autopilot().years)
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> JobView:

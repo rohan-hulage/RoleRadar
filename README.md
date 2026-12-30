@@ -18,6 +18,8 @@ you allow it: it updates your applications, and gives the jobs in job alerts to 
 - **Reads your resume** (PDF or DOCX) for your job titles, city, experience and skills. You can change them in Settings.
 - **Finds jobs every hour** while the app is open, from official job APIs, and lists the newest first. Jobs posted more
   than 30 days ago are left out. Job alert emails are read every hour too, if you allow it.
+- **Opens searches on other sites** in your browser: Naukri, LinkedIn, Indeed and Instahyre, already filtered by your title,
+  city and, where the site takes it, your experience. The agent may not search these sites itself.
 - **Scores each job from 0 to 100** with fixed rules. You see the resume line behind each match, and what is missing.
   An LLM may read the job text, but it never sets the score.
 - **Applies by itself** on public forms that need no account. All other jobs are listed for you, with the reason.
