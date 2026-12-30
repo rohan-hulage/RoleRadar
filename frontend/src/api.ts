@@ -55,6 +55,7 @@ export interface JobsView {
   only_places: boolean;
   applies_alone: boolean;
   applied_today: number;
+  searches_alone: boolean;
   last_search: string | null;
   /** Null if searching by itself is turned off. */
   next_search: string | null;

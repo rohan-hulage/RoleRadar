@@ -76,7 +76,7 @@ Adzuna collects jobs from many Indian sites, so it adds the most jobs in your ow
    ROLERADAR_ADZUNA_KEY=...
    ```
 
-3. Restart `uv run roleradar serve` and press **Find new jobs**.
+3. Restart `uv run roleradar serve`. The next hourly search uses it.
 
 This source was tested only with made-up replies in the form that Adzuna documents, because it needs your key.
 

@@ -118,6 +118,14 @@ def test_new_preferences_change_the_list_at_once_and_start_a_search(ready):
     assert (view["places"], view["only_places"]) == (["Hyderabad"], True)
 
 
+def test_the_page_knows_whether_searches_start_by_themselves(ready):
+    assert ready.get("/api/jobs").json()["searches_alone"] is True
+    settings = ready.get("/api/settings").json()["settings"]
+    ready.put("/api/settings", json=settings | {"search_every": "never"})
+    view = ready.get("/api/jobs").json()
+    assert (view["searches_alone"], view["next_search"]) == (False, None)
+
+
 def test_searches_on_other_sites_use_your_experience(ready):
     years = ready.get("/api/jobs").json()["your_years"]
     links = ready.get("/api/site-links", params={"title": "Cloud Engineer", "place": "Chennai"}).json()

@@ -26,9 +26,12 @@ export function Jobs() {
     <Page
       title="Jobs"
       actions={
-        <Button kind="main" disabled={search.busy || !data?.has_resume} onClick={() => search.start("/search")}>
-          Find new jobs
-        </Button>
+        data &&
+        !data.searches_alone && (
+          <Button kind="main" disabled={search.busy || !data.has_resume} onClick={() => search.start("/search")}>
+            Find new jobs
+          </Button>
+        )
       }
     >
       <ErrorNote>{error ?? search.error}</ErrorNote>

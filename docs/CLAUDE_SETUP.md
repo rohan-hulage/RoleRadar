@@ -19,7 +19,7 @@ plan's usage limits, which you share with your other Claude use.
    ```bash
    claude
    ```
-3. Press **Find new jobs**. From then on, each search for jobs also looks up the salaries that postings leave out, for up to
+3. From the next hourly search on, each search for jobs also looks up the salaries that postings leave out, for up to
    40 roles and best matches first. Change the number in **Settings**.
 
 The app runs Claude Code in an empty folder. Web search is its only tool for salaries and general questions, and it gets no
@@ -44,11 +44,11 @@ This is billed separately, by use. You need a [Claude Console](https://platform.
    Or create an API key in the Console instead, and add it to `.env` in step 3 as `ANTHROPIC_API_KEY=your-key`.
 2. In the `roleradar` folder, copy `.env.example` to `.env` if you have no `.env` yet. Never share or commit it.
 3. In `.env`, set `ROLERADAR_LLM=anthropic`.
-4. Restart the app, then press **Find new jobs**. Every job is read again.
+4. Restart the app. The next hourly search reads every job again.
 
 You pay for each job read. Salaries are then looked up with the API too: $10 per 1,000 web searches, with up to 3 for
 each role, plus the text Claude reads. Costs were not measured, so start small: in **Settings**, lower
-**Most jobs to add in one search** and **Salaries to look up per search**, run one search, and check the cost in
+**Most jobs to add in one search** and **Salaries to look up per search**, wait for one search, and check the cost in
 the Console. You can also set a monthly spend limit there.
 
 ## What is sent to Claude

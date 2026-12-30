@@ -82,6 +82,8 @@ days, and you are never asked to search yourself. See [CLAUDE_SETUP.md](CLAUDE_S
 Whatever you leave empty in Settings comes from the resume: titles from dated jobs (intern titles only if
 there are no others), the city near your name or in your latest job, and skills with evidence.
 
+Searches start by themselves, so **Find new jobs** only shows if you turn that off in Settings.
+
 Jobs are listed by posting date, the newest first. An alert email does not give that date, so its jobs are placed by the day the
 email came, and the card says so. If the company's own list has the same job, only that one is shown.
 Foundit does not give a posting date either, but its job numbers go up with time. The latest day that a job can have been posted

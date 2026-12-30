@@ -121,6 +121,7 @@ class JobsView(BaseModel):
     only_places: bool  # You chose the places, so other cities are left out.
     applies_alone: bool
     applied_today: int
+    searches_alone: bool  # Otherwise you start each search yourself.
     last_search: datetime | None
     next_search: datetime | None  # None if searching by itself is turned off.
     jobs: list[JobRow]  # Newest first.
@@ -579,6 +580,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
             your_years=autopilot.years,
             applies_alone=autopilot.on,
             applied_today=autopilot.sent_today,
+            searches_alone=every in PERIODS,
             last_search=searched,
             next_search=searched + PERIODS[every] if searched and every in PERIODS else None,
             jobs=[services.row(match, preferences.locations, autopilot) for match in newest_first(services.open_jobs())],
