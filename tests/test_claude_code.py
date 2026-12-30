@@ -62,6 +62,7 @@ def test_a_failed_search_is_not_taken_for_no_salary(printed):
         read_answer(printed, TODAY)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="The stand-in program is a script, which Windows cannot run like this.")
 def test_the_program_gets_only_the_role_and_only_web_search(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
     program, seen = tmp_path / "claude", tmp_path / "seen.json"

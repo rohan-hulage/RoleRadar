@@ -51,7 +51,7 @@ class Gmail:
     def address(self) -> str | None:
         """The inbox you allowed."""
         try:
-            return json.loads(self._token_file.read_text()).get("address")
+            return json.loads(self._token_file.read_text(encoding="utf-8")).get("address")
         except (OSError, ValueError):
             return None
 
@@ -196,7 +196,7 @@ class Gmail:
 
     def _refresh_token(self) -> str:
         try:
-            return json.loads(self._token_file.read_text())["refresh_token"]
+            return json.loads(self._token_file.read_text(encoding="utf-8"))["refresh_token"]
         except FileNotFoundError as error:  # It ended while this work was waiting for its turn.
             raise ConfigError("There is no permission to read your email. Allow it again to go on.") from error
         except (OSError, ValueError, KeyError) as error:
@@ -209,7 +209,7 @@ class Gmail:
         if all(found.values()):
             return found
         try:
-            return json.loads(self._client_file.read_text())
+            return json.loads(self._client_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
@@ -226,5 +226,5 @@ def _write_private(path: Path, content: dict[str, str]) -> None:
     path.unlink(missing_ok=True)
     # Created readable by you only, before anything is written to it.
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w") as file:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
         json.dump(content, file)

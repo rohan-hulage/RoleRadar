@@ -96,7 +96,11 @@ class Runner:
                 return run
         run = self._new(kind, title, job_id, "queued")
         lane = self._lanes.get(run.agent) or self._lanes.get(kind) or self._lanes["main"]
-        lane.submit(self._do, run, work)
+        try:
+            lane.submit(self._do, run, work)
+        except RuntimeError:  # The app is closing. The work that asked for this can still finish well.
+            run.status, run.summary, run.finished_at = "failed", "RoleRadar was stopped before this began.", _now()
+            self._log.save(run)
         return run
 
     def close(self) -> None:

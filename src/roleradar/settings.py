@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from roleradar.config import load_preferences, load_scoring
+from roleradar.config import SCORING, load_preferences, load_scoring
 from roleradar.models import JobState, Preferences, Resume, ScoringConfig
 from roleradar.profile import with_resume
 from roleradar.resume import load_resume
@@ -22,9 +22,10 @@ class AppSettings(BaseModel):
     alerts_every: Literal["hour", "day", "week", "never"] = "hour"  # Job alert emails, and no other email.
     updates_every: Literal["week", "never"] = "week"  # News about your applications.
     ask_for_email: bool = True  # False after you answer "Not now" or disconnect.
-    # The agent applies by itself where a form needs no account and nothing else from you.
-    apply_alone: bool = True
-    ask_claude: bool = True  # Questions on forms that no rule answers. Claude then reads your resume.
+    # The agent applies by itself where a form needs no account and nothing else from you. None until you have chosen:
+    # it sends nothing, and the welcome page asks you.
+    apply_alone: bool | None = None
+    ask_claude: bool = False  # Questions on forms that no rule answers. Claude then reads your resume.
     apply_min_score: float = Field(default=60, ge=0, le=100)
     applications_per_day: int = Field(default=50, ge=1, le=200)
     pay_lookups: int = Field(default=40, ge=0, le=100)  # Web searches for salaries, per job search.
@@ -61,13 +62,13 @@ class SettingsStore(Store):
         self._files = folder / "resumes"
 
     def load(self, config_dir: Path) -> AppSettings:
-        """The saved settings. The first time, they are copied from the TOML files."""
+        """The saved settings. The first time, they come from the TOML files."""
         if rows := self._run("SELECT value FROM settings"):
             return AppSettings.model_validate_json(rows[0][0])
         preferences = config_dir / "preferences.toml"
         settings = AppSettings(
             preferences=load_preferences(preferences) if preferences.exists() else Preferences(),
-            scoring=load_scoring(config_dir / "scoring.toml"),
+            scoring=load_scoring(SCORING),
         )
         self.save(settings)
         return settings

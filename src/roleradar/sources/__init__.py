@@ -129,7 +129,7 @@ def _collect_one(request: _Request, cache_dir: Path, client: JobClient) -> Colle
         jobs = _read_cache(cache)
         if jobs is None or _hours_old(cache) > request.fresh_hours:
             # A board that has not changed says so, and does not send all its jobs again.
-            version = version_file.read_text() if jobs is not None and version_file.exists() else None
+            version = version_file.read_text(encoding="utf-8") if jobs is not None and version_file.exists() else None
             if request.is_feed:
                 data, version = client.get_text(request.url), None
             else:
@@ -142,7 +142,7 @@ def _collect_one(request: _Request, cache_dir: Path, client: JobClient) -> Colle
                 version_file.unlink(missing_ok=True)  # Never left beside jobs of another version.
                 cache.write_bytes(_JOBS.dump_json(jobs))
                 if version:
-                    version_file.write_text(version)
+                    version_file.write_text(version, encoding="utf-8")
     except SourceError as error:
         return Collected(problems=[f"{request.label}: {error}"])
     return Collected(jobs=jobs, problems=[] if jobs or request.may_be_empty else [f"{request.label}: it has no jobs right now."])

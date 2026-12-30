@@ -44,7 +44,8 @@ Both follow fixed steps in code. No LLM decides what they do next.
 | `apply.py` | The agent that opens a form, attaches the resume and fills it in |
 | `applications.py`, `matches.py` | Your applications and saved answers, and the scored jobs |
 | `workflow.py`, `activity.py`, `schedule.py` | Runs the work in the background, records each step, starts regular work |
-| `api.py`, `settings.py`, `cli.py` | Web API, settings, and the `roleradar serve` command |
+| `api.py`, `settings.py`, `cli.py` | Web API, settings, and the commands |
+| `background.py`, `upkeep.py` | Running without a window, starting at login, updating and removing |
 
 `frontend/` is the React app.
 
@@ -197,7 +198,7 @@ of the address your applications are sent with. If Google ends the permission, i
 
 ## Scoring
 
-Weights live in `config/scoring.toml` and must total 100.
+Weights start from `src/roleradar/scoring.toml`, can be changed in Settings, and must total 100.
 
 | Part | Weight | Rule |
 |---|---|---|
@@ -241,4 +242,6 @@ Everything is in `data/`, which git ignores: `jobs.db`, `applications.db` (with 
 | A form on an unknown site | The agent opens only forms on Greenhouse, Lever, Ashby, Keka, Zoho Recruit and Teamtailor. Some companies show their Teamtailor forms on their own site, which is opened only if Teamtailor's list links to it |
 | Another inbox is read by mistake | The account chosen on Google's page must be the one that was asked for |
 | An email with a false status | The sentence behind it is shown, and you can change the status |
+| An application you did not agree to | The agent sends nothing until you allow it on the welcome page or in Settings |
+| Two copies apply to the same job | Only one copy can run with the same data. The lock ends by itself if the app crashes |
 | Another website uses the local app | Requests from other addresses are refused. There is no login, so it listens on this computer only |

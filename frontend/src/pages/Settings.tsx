@@ -71,7 +71,7 @@ function Resumes({ resumes, onChange }: { resumes: SettingsView["resumes"]; onCh
       if (resumes.length > 1) await search.start("/search"); // Score jobs again with the resumes that are left.
     });
   return (
-    <Section title="Resumes" note="Adding or removing one starts a job search. PDF, DOCX or TXT, up to 5 MB. It is kept on this computer. The agent then applies to jobs with it, unless you turn that off below.">
+    <Section title="Resumes" note="Adding or removing one starts a job search. PDF, DOCX or TXT, up to 5 MB. It is kept on this computer. The agent applies to jobs with it only if you allow that below.">
       {!resumes.length && <Empty>No resumes yet.</Empty>}
       <ul className="mb-4 divide-y divide-line">
         {resumes.map((resume) => (
@@ -184,7 +184,7 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; onS
       onSubmit={(event) => {
         event.preventDefault();
         run(async () => {
-          const { settings: stored } = await api<SettingsView>("PUT", "/settings", settings);
+          const { settings: stored } = await api<SettingsView>("PUT", "/settings", { ...settings, apply_alone: settings.apply_alone === true });
           setSettings(stored); // The server tidies some values, such as 12 lakh.
           setJustSaved(true);
           onSaved();
@@ -213,7 +213,7 @@ function Form(props: { saved: Data; fromResume: SettingsView["from_resume"]; onS
         <div className="mt-5">
           <Check
             label="Apply to jobs without asking me"
-            checked={settings.apply_alone}
+            checked={settings.apply_alone === true}
             onChange={(apply_alone) => change({ apply_alone })}
           />
           <p className="mt-1 mb-4 ml-6 max-w-prose text-sm text-muted">
@@ -413,7 +413,7 @@ function Check(props: { label: string; checked: boolean; onChange: (on: boolean)
 }
 
 /** A list edited as lines of text. The server drops blank lines. */
-function Lines({ label, value, onChange }: { label: string; value: string[]; onChange: (value: string[]) => void }) {
+export function Lines({ label, value, onChange }: { label: string; value: string[]; onChange: (value: string[]) => void }) {
   return (
     <Field label={label}>
       <textarea rows={4} value={value.join("\n")} onChange={(e) => onChange(e.target.value.split("\n"))} className="field" />

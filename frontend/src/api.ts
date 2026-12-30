@@ -53,6 +53,8 @@ export interface JobsView {
   missing_files: string[];
   your_years: number | null;
   only_places: boolean;
+  /** It is not chosen yet if the agent may apply by itself. */
+  is_new: boolean;
   applies_alone: boolean;
   applied_today: number;
   searches_alone: boolean;
@@ -168,7 +170,8 @@ export interface Settings {
   search_every: Every;
   alerts_every: Every;
   updates_every: "week" | "never";
-  apply_alone: boolean;
+  /** Null until it is chosen. The agent then sends nothing. */
+  apply_alone: boolean | null;
   ask_claude: boolean;
   apply_min_score: number;
   applications_per_day: number;
@@ -199,7 +202,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
       body: isFile ? body : body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("RoleRadar's server is not running. Start it with: uv run roleradar serve");
+    throw new Error("RoleRadar is not running. Start it with: roleradar start");
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);

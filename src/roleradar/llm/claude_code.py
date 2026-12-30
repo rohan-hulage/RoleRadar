@@ -76,7 +76,7 @@ class ClaudeCode:
         try:
             with tempfile.TemporaryDirectory() as empty:  # So that it sees none of your files.
                 done = subprocess.run(
-                    command, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    command, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
                     timeout=TIMEOUT_SECONDS,
                 )  # fmt: skip
         except subprocess.TimeoutExpired as error:

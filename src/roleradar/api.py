@@ -1,6 +1,7 @@
 """The web API. It runs on this computer only."""
 
 import os
+import shutil
 import tempfile
 import threading
 from collections import Counter
@@ -25,7 +26,7 @@ from roleradar.apply import PageDidNotOpen, form_address
 from roleradar.assistant import Assistant
 from roleradar.autopilot import Autopilot
 from roleradar.choices import is_one_time, plain
-from roleradar.config import ConfigError, data_dir
+from roleradar.config import SOURCE, ConfigError, data_dir, env_file
 from roleradar.email_agent import SCORING, EmailAgent, EmailView
 from roleradar.graph import forget_resume, make_checkpointer
 from roleradar.intake import is_too_old, still_suits
@@ -64,6 +65,7 @@ from roleradar.sources.finder import (
     look_up,
 )
 from roleradar.storage import connect
+from roleradar.upkeep import BACKUP
 from roleradar.workflow import (
     KNOWN_ERRORS,
     MAX_FAILURES_IN_A_ROW,
@@ -81,7 +83,7 @@ from roleradar.workflow import (
 MAX_ALERT_AGE_DAYS = 21  # After the alert email, because the agent may not look at those sites to see if a job has closed.
 MAX_UPLOAD_BYTES = 5_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
-FRONTEND = Path(__file__).parents[2] / "frontend" / "dist"
+FRONTEND = Path(__file__).with_name("web")
 
 
 # ---------- Request and response shapes ----------
@@ -119,6 +121,7 @@ class JobsView(BaseModel):
     missing_files: list[str]  # Resumes added before files were kept. Forms need the file.
     your_years: float | None
     only_places: bool  # You chose the places, so other cities are left out.
+    is_new: bool  # You have not chosen yet if the agent may apply by itself.
     applies_alone: bool
     applied_today: int
     searches_alone: bool  # Otherwise you start each search yourself.
@@ -334,6 +337,7 @@ class Services:
             raise HTTPException(409, f"{form}, then remove the resume.")
         if not self.settings.delete_resume(name):
             return False
+        shutil.rmtree(self.folder / BACKUP, ignore_errors=True)  # The copy made before the last update has the resume too.
         self.matches.forget(forget_resume(self.checkpointer, name))
         self.applications.forget_thoughts()
         self.applications.forget_seen_alerts()
@@ -422,7 +426,7 @@ class Services:
     def autopilot(self) -> Autopilot:
         settings, resumes = self.app_settings(), self.settings.resumes()
         return Autopilot(
-            on=settings.apply_alone,
+            on=settings.apply_alone is True,
             min_score=settings.apply_min_score,
             per_day=settings.applications_per_day,
             years=from_resumes(resumes).years,
@@ -501,6 +505,8 @@ class Services:
     def start_due_work(self) -> None:
         """Called regularly while the app is open."""
         settings, now = self.app_settings(), datetime.now(UTC)
+        if settings.apply_alone is None:
+            return  # A new person has not finished the welcome page.
         if self.settings.resumes() and is_due(settings.search_every, *self.log.last("search"), now):
             self.start_search()
         started, done = self.log.last("apply")
@@ -516,9 +522,10 @@ class Services:
             connection.close()
 
 
-def create_app(folder: Path | None = None, config_dir: Path = Path("config"), scheduled: bool = True) -> FastAPI:
-    load_dotenv(Path(".env"))
-    services = Services(folder or data_dir(), config_dir)
+def create_app(folder: Path | None = None, config_dir: Path | None = None, scheduled: bool = True) -> FastAPI:
+    load_dotenv(env_file())
+    folder = folder or data_dir()
+    services = Services(folder, config_dir or (SOURCE / "config" if SOURCE else folder))
     schedulers = [Scheduler(services.start_due_work), Scheduler(services.email.start_due_work)]  # One for each agent.
 
     @asynccontextmanager
@@ -532,7 +539,9 @@ def create_app(folder: Path | None = None, config_dir: Path = Path("config"), sc
 
     app = FastAPI(title="RoleRadar", lifespan=lifespan)
     app.state.services = services
+    app.state.stop = None  # Set by the command that runs the server.
     _add_guards(app)
+    _add_stop_route(app, services)
     _add_job_routes(app, services)
     _add_application_routes(app, services)
     _add_settings_routes(app, services)
@@ -566,11 +575,22 @@ def _add_guards(app: FastAPI) -> None:
         app.add_exception_handler(kind, explain_known)
 
 
+def _add_stop_route(app: FastAPI, services: Services) -> None:
+    @app.post("/api/stop", status_code=202)
+    def stop() -> list[str]:
+        """For `roleradar stop`. Work that is under way is finished first, and this says what it is."""
+        if app.state.stop is None:
+            raise HTTPException(409, "This copy can only be stopped where it was started.")
+        app.state.stop()
+        return [run.title for run in services.log.active() if run.status == "running"]
+
+
 def _add_job_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/jobs")
     def jobs() -> JobsView:
         preferences, resumes, autopilot = services.preferences(), services.settings.resumes(), services.autopilot()
-        every, (_, searched) = services.app_settings().search_every, services.log.last("search")
+        settings, (_, searched) = services.app_settings(), services.log.last("search")
+        every = settings.search_every
         return JobsView(
             titles=preferences.titles,
             places=[city_name(place) for place in preferences.locations],
@@ -578,6 +598,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
             has_resume=bool(resumes),
             missing_files=[r.name for r in resumes if not services.settings.resume_file(r.name)],
             your_years=autopilot.years,
+            is_new=settings.apply_alone is None,
             applies_alone=autopilot.on,
             applied_today=autopilot.sent_today,
             searches_alone=every in PERIODS,

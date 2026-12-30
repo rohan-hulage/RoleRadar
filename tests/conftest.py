@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from roleradar.applications import Applications
-from roleradar.config import load_preferences, load_scoring
+from roleradar.config import SCORING, load_preferences, load_scoring
 from roleradar.matches import Matches
 from roleradar.models import Resume
 from roleradar.resume import load_resume
@@ -34,7 +34,7 @@ def resumes() -> list[Resume]:
 
 @pytest.fixture
 def scoring():
-    return load_scoring(ROOT / "config/scoring.toml")
+    return load_scoring(SCORING)
 
 
 @pytest.fixture

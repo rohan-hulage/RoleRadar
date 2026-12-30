@@ -37,7 +37,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "collect_jobs", lambda *_: Collected(jobs=[STRONG, OTHER]))
     config = tmp_path / "config"
     config.mkdir()
-    (config / "scoring.toml").write_text((ROOT / "config/scoring.toml").read_text())
     monkeypatch.setattr(api, "look_up", lambda names, *_: {name: None for name in names})
     # No test may open Chrome or reach a real form by accident.
     def no_chrome(*_, **__):
@@ -51,8 +50,15 @@ def client(tmp_path, monkeypatch):
 
 @pytest.fixture
 def ready(client):
+    """You added a resume, and chose that the agent may apply by itself."""
     assert client.put("/api/resumes/maya.docx", content=BACKEND).status_code == 200
+    choose(client, True)
     return client
+
+
+def choose(client, apply_alone):
+    settings = client.get("/api/settings").json()["settings"]
+    assert client.put("/api/settings", json=settings | {"apply_alone": apply_alone}).status_code == 200
 
 
 STRONG = RawJob(text=sample_job("backend_engineer"), title="Senior Software Engineer", company="Quill", source="Lever",
@@ -578,8 +584,9 @@ def test_removing_a_resume_leaves_no_copy_of_it(ready, agent, tmp_path):
         return {path.name for path in tmp_path.glob("*.db*") if line in path.read_bytes()}
 
     assert files_with_it()
+    (tmp_path / "backup/resumes").mkdir(parents=True)  # Made before an update.
     assert ready.delete("/api/resumes/maya.docx").status_code == 204
-    assert jobs(ready) == {} and files_with_it() == set()
+    assert jobs(ready) == {} and files_with_it() == set() and not (tmp_path / "backup").exists()
     ready.put("/api/resumes/maya.docx", content=BACKEND)
     search(ready)
     assert "Moss" in jobs(ready)  # Scored again, although the resume is the same.
@@ -676,8 +683,57 @@ def test_due_work_starts_once(client):
     assert client.get("/api/runs").json() == []  # No resume yet.
     client.put("/api/resumes/maya.docx", content=BACKEND)
     services.start_due_work()
+    view = client.get("/api/jobs").json()
+    assert view["is_new"] and client.get("/api/runs").json() == []  # You have not finished the welcome page.
+    choose(client, False)
+    services.start_due_work()
     services.start_due_work()
     assert [run["kind"] for run in client.get("/api/runs").json()] == ["search"]
+
+
+def test_nothing_is_sent_before_you_have_chosen(client, agent):
+    client.put("/api/resumes/maya.docx", content=BACKEND)
+    search(client)
+    services = client.app.state.services
+    assert services.start_applying() is None and agent.calls == []
+    choose(client, False)
+    assert services.start_applying() is None and not client.get("/api/jobs").json()["is_new"]
+    choose(client, True)
+    assert services.start_applying() is not None
+
+
+def test_work_that_ends_while_the_app_closes_still_ends_well(tmp_path):
+    connection = connect(tmp_path / "app.db")
+    log, closing = RunLog(connection), Event()
+    runner = Runner(log)
+
+    def work(_report):
+        closing.wait(5)
+        while not runner._lanes["main"]._shutdown:
+            time.sleep(0.01)
+        runner.start("sources", "What comes next", lambda report: ("", None))
+        return "Found 3 jobs.", None
+
+    runner.start("search", "Find new jobs", work)
+    closing.set()
+    runner.close()
+    assert {run.kind: (run.status, run.summary) for run in log.recent()} == {
+        "search": ("done", "Found 3 jobs."),
+        "sources": ("failed", "RoleRadar was stopped before this began."),
+    }
+    connection.close()
+
+
+def test_stop_ends_the_server_and_says_what_is_finished_first(client):
+    assert client.post("/api/stop").status_code == 409  # Nothing was told how to stop it.
+    stopped = []
+    client.app.state.stop = lambda: stopped.append(True)
+    client.app.state.services.log.save(
+        Run(run_id="1", kind="search", title="Find new jobs", status="running", started_at=datetime.now(UTC))
+    )
+    other_site = client.post("/api/stop", headers={"Origin": "https://example.com"})
+    assert other_site.status_code == 403 and not stopped
+    assert client.post("/api/stop").json() == ["Find new jobs"] and stopped
 
 
 # ---------- Settings and safety ----------
@@ -685,7 +741,7 @@ def test_due_work_starts_once(client):
 
 def test_settings_are_saved_and_bad_ones_refused(client):
     settings = client.get("/api/settings").json()["settings"]
-    assert (settings["search_every"], settings["updates_every"], settings["apply_alone"]) == ("hour", "week", True)
+    assert (settings["search_every"], settings["updates_every"], settings["apply_alone"]) == ("hour", "week", None)
     assert settings["alerts_every"] == "hour"
     settings["scoring"]["weights"] |= {"must_have_skills": 30, "title": 20}
     assert client.put("/api/settings", json=settings).status_code == 200

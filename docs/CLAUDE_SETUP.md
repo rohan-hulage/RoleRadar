@@ -56,7 +56,7 @@ the Console. You can also set a monthly spend limit there.
 - To read a job: the job's text. Nothing about you.
 - To look up a salary: the company, job title, place and experience asked for. Nothing about you.
 - To look up a general question from a form: the company's name and the question. Nothing about you.
-- To answer form questions, unless you turn it off: the questions, the company's name, the text of your resume, your city, the
+- To answer form questions, if you allow it in Settings: the questions, the company's name, the text of your resume, your city, the
   places and work modes you want, and your saved answers. Your name, email, phone number, profile links, address, salary, and
   answers about you as a person or your right to work are left out. Your employers, schools and dates are part of the resume
   text, so they are sent.

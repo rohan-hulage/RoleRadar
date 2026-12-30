@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, isActive, type Job, type JobsView, type Run, type SiteLink } from "../api";
 import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
+import { Welcome } from "./Welcome";
 import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
 
 const WORKING: Record<string, string> = {
@@ -22,6 +23,12 @@ export function Jobs() {
   useEffect(() => {
     if (finished) reload(); // The agent may have found new jobs or applied to some.
   }, [finished, reload]);
+  if (data?.is_new)
+    return (
+      <Page title="Welcome">
+        <Welcome />
+      </Page>
+    );
   return (
     <Page
       title="Jobs"

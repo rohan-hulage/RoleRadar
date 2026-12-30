@@ -1,0 +1,54 @@
+# Runs every test on real Windows and Mac computers. The tests use made-up data, need no keys, and send nothing.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.part }} (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, macos-latest]
+        part: [general, forms, install]
+        include:
+          - part: general
+            command: uv run --locked pytest -q --tb=short --ignore=tests/test_apply.py
+          - part: forms # In Chrome, which these computers have.
+            command: uv run --locked pytest -q --tb=short tests/test_apply.py
+          - part: install
+            command: uv run --no-project python scripts/check_install.py
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build the web pages
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+      - name: Test
+        run: ${{ matrix.command }} 2>&1 | tee result.txt
+      - name: Show what failed on the summary page
+        if: failure()
+        run: echo "::error::$(tail -c 12000 result.txt | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"

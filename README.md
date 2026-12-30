@@ -6,9 +6,9 @@ jobs that fit, scores each one with evidence, applies where it can, and keeps tr
 It is set up mainly for jobs in India, and remote jobs.
 
 > [!WARNING]
-> **The agent sends real applications without asking first.** This is on by default, and starts once you add a resume.
-> To stop it, untick **Apply to jobs without asking me** in Settings and save, *before* you add a resume. Always do
-> this if you try the app with a sample resume.
+> **If you allow it, the agent sends real applications without asking first.** It is off until you choose it on the welcome page,
+> and you can change it in Settings, under **Apply to jobs without asking me**. Never allow it if you try the app with a sample
+> resume.
 
 ## What it does
 
@@ -56,10 +56,26 @@ It has been used on macOS only.
    uv run roleradar serve
    ```
 
-3. Open <http://localhost:8000>, go to **Settings**, choose whether the agent may apply by itself, and add your resume.
-   The first search starts at once.
+3. Open <http://localhost:8000>. The welcome page asks for your resume, shows what was read from it, and lets you choose
+   whether the agent may apply by itself. Then the first search starts.
 
 No keys or accounts are needed to start. Press Ctrl+C to stop. If port 8000 is in use, add `--port 8001`.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `roleradar start` | Runs it without a window and opens its page. You can close the terminal |
+| `roleradar stop` | Stops it, once it has finished what it is doing |
+| `roleradar status` | Says if it is running, and where your data is |
+| `roleradar at-login on` | Starts it whenever you log in. `off` ends that |
+| `roleradar update` | Installs the newest release, after copying your data. Only for an installed copy |
+| `roleradar remove` | Removes an installed copy. It asks if your data should be deleted too |
+
+Put `uv run` in front when you run it from its code, as above. Only one copy can use the same data at a time.
+
+There is no installer or release yet. [INSTALLER_PLAN.md](docs/INSTALLER_PLAN.md) says what is left. The commands were tried on a Mac.
+The Windows parts were tested only with stand-ins, never on a real Windows computer.
 
 ## Optional setup
 
@@ -107,7 +123,8 @@ You do not choose job sources. The agent has a list to start with, and finds mor
 
 ## Your data
 
-Your resume, jobs, applications and saved answers stay in `data/` on your computer, which Git ignores. The app has no
+Your resume, jobs, applications and saved answers stay in `data/` on your computer, which Git ignores. An installed copy keeps
+them in your own user folder, and `roleradar status` shows where. The app has no
 login, so it accepts connections from your computer only. These things leave it:
 
 - **Job searches:** your job titles, country and level, to Himalayas, Jobicy and Adzuna only.
@@ -115,8 +132,8 @@ login, so it accepts connections from your computer only. These things leave it:
 - **Applications:** your resume, contact details and saved answers, to the company you apply to. The resume is uploaded first, so
   a company can have it even if the agent then finds a question it cannot answer and leaves the form to you.
 - **Gmail, if you allow it:** requests to read your own inbox, to Google only.
-- **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. For form questions, also
-  the text of your resume and your saved answers, without your name, contact details or salary. You can turn that off. A web
+- **Claude, if you set it up:** the text of jobs, and the company, role, place and experience for salaries. If you allow it in
+  Settings, form questions, the text of your resume and your saved answers too, without your name, contact details or salary. A web
   search for a general question gets only the company's name and the question.
 
 ## Development
@@ -133,7 +150,7 @@ npm --prefix frontend run dev           # http://localhost:5180, with the app ru
 |---|---|
 | `src/roleradar/` | The two agents and the web API |
 | `frontend/` | The web pages |
-| `config/` | Scoring weights, and example preferences |
+| `config/` | Example preferences |
 | `samples/` | Fictional resumes, jobs and alert emails |
 | `tests/` | Tests, which need no keys |
 | `docs/` | Design and setup guides |

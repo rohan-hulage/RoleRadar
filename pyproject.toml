@@ -29,6 +29,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/roleradar"]
+artifacts = ["src/roleradar/web"]  # The built web pages. Git ignores them, but the package needs them.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
