@@ -1,6 +1,6 @@
 # Installer plan
 
-Status: steps 1 to 6 were done on 30 December 2026. Both installer lines passed on GitHub's computers. [Releases](https://github.com/rohan-hulage/RoleRadar/releases) shows what is out.
+Status: steps 1 to 7 are done. Version 0.1.0 was [released](https://github.com/rohan-hulage/RoleRadar/releases) on 31 December 2026. Next is step 8.
 
 **Goal:** a few people you know, **on Mac or Windows**, can each run their own private copy of RoleRadar, without Git, Node.js or a code editor. There is
 no website, no shared server, and nobody can see another person's data, including you.
@@ -47,7 +47,7 @@ Before anything was run on Windows, the code and the libraries were searched for
 | Work | Small | Much larger, and separate for Mac and Windows |
 | Feels like | A technical step, once | A normal app |
 
-There is one line for Mac and one for Windows. **They work only after the first release (step 7).** Each downloads the installer from this
+There is one line for Mac and one for Windows. Each downloads the installer from this
 project's GitHub page. The installer gets Python by itself, with [uv](https://docs.astral.sh/uv/).
 
 Mac, in Terminal:
@@ -78,7 +78,7 @@ Each step ends with something to check, and the plan can stop after any of them.
 | 4, done | **Tests on both systems.** GitHub runs all tests on its own Mac and Windows computers after every push, which is [free for public projects](https://docs.github.com/en/billing/concepts/product-billing/github-actions). It also installs, updates and removes a copy there | Agent |
 | 5, done | **The two installer lines,** tested in an empty folder with made-up resumes, also for jobs outside IT. GitHub tries both lines after every push. They install the exact library versions that were tested, from a file `libraries.txt` in the release, and the Python version that was tested | Agent |
 | 6, done | **Licence:** [MIT](../LICENSE). Others may use, change and share the code if they keep the copyright notice | You chose |
-| 7 | **Release on GitHub.** Once every test has passed, the version mark `v0.1.0` publishes version 0.1.0. That makes the two lines work for everyone who has them | Agent, after your OK |
+| 7, done | **Release on GitHub.** Once every test had passed, the version mark `v0.1.0` published version 0.1.0. The two lines now work for everyone who has them | Agent, after your OK |
 | 8 | **Two friends try it,** one on Mac and one on Windows, while you watch. Fix what confuses them before you send it to more people | You |
 
 **Tried on 30 December 2026** on a Mac, in an empty home folder with a made-up resume: install, welcome page, a real job search, start,
@@ -112,6 +112,11 @@ owner's own resume and saved answers, and held no private detail.
 
 GitHub publishes it, in [release.yml](../.github/workflows/release.yml). Only a pushed version mark such as `v0.1.0` starts that job. It stops
 if the mark differs from the version in the code, or if the tests have not passed for that commit. Then it builds the files again and checks them.
+
+**Released on 31 December 2026,** after all tests passed on Windows and Mac. The published package is identical to one built on the owner's Mac.
+The Mac line was then used from its real address, in an empty home folder without uv: it took 37 seconds, the welcome page opened,
+`roleradar update` found nothing newer, and `roleradar remove` removed it. The Windows line has not been used from its real address yet.
+GitHub's Windows computer tried the same installer before the release, with files from its own disk.
 
 ## Email
 
