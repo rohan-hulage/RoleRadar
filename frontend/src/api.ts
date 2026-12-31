@@ -48,6 +48,8 @@ export interface PayReport {
 export interface JobsView {
   titles: string[];
   places: string[];
+  /** The places you can choose for a search on other sites. */
+  site_places: string[];
   has_resume: boolean;
   /** Resumes of which only the text was kept. Forms need the file. */
   missing_files: string[];
@@ -68,6 +70,8 @@ export interface JobsView {
 /** A search on a job site, already filtered. */
 export interface SiteLink {
   site: string;
+  /** What it looks for, in words. */
+  search: string;
   url: string;
   filters: string[];
 }

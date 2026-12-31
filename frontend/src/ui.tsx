@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 
 export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -36,6 +36,99 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: keyof typeof BUTTONS }) {
   return <button type="button" {...props} className={buttonStyle(kind)} />;
+}
+
+/** Moves a list left if it would run past the right edge. */
+function keepOnScreen(list: HTMLElement | null) {
+  if (!list) return;
+  list.style.left = "0px";
+  const space = document.documentElement.clientWidth - 8 - list.getBoundingClientRect().right;
+  list.style.left = `${Math.min(0, space)}px`;
+}
+
+/** A list to tick several things in. It opens below its button, and closes with Escape or when you go elsewhere. */
+export function Choices(props: {
+  name: string;
+  /** What the first tick, for everything, says. */
+  all: string;
+  options: string[];
+  /** An option that already covers the others, so it is ticked alone. */
+  whole?: string;
+  chosen: string[];
+  onChange: (chosen: string[]) => void;
+}) {
+  const { name, all, options, whole, chosen, onChange } = props;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const leave = ({ target }: Event) => {
+      if (!box.current?.contains(target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", leave);
+    document.addEventListener("focusin", leave);
+    return () => {
+      document.removeEventListener("pointerdown", leave);
+      document.removeEventListener("focusin", leave);
+    };
+  }, [open]);
+
+  const single = options.filter((option) => option !== whole);
+  const hasAll = single.every((option) => chosen.includes(option));
+  const toggle = (option: string) => {
+    const next = option === whole ? [whole] : single.filter((one) => (one === option) !== chosen.includes(one));
+    onChange(option === whole && chosen.includes(whole) ? [] : next);
+  };
+  const text = chosen.length === 1 ? chosen[0] : hasAll ? all : chosen.length ? `${chosen.length} ${name.toLowerCase()}` : `Choose ${name.toLowerCase()}`;
+  const row = "flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-page";
+  return (
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-expanded={open}
+        aria-label={`${name}: ${text}`}
+        onClick={() => setOpen(!open)}
+        className="field flex items-center gap-2 text-left"
+      >
+        {text}
+        <svg aria-hidden viewBox="0 0 12 12" className="size-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <path d="m2 4 4 4 4-4" />
+        </svg>
+      </button>
+      {open && (
+        <fieldset ref={keepOnScreen} className="absolute z-10 mt-1 max-h-80 w-max max-w-[calc(100vw-1rem)] min-w-full overflow-y-auto rounded-md border border-control bg-surface py-1 shadow-lg">
+          <legend className="sr-only">{name}</legend>
+          {single.length > 1 && (
+            <label className={`${row} border-b border-line`}>
+              <input type="checkbox" checked={hasAll} onChange={() => onChange(hasAll ? [] : single)} className="size-4 accent-accent" />
+              {all}
+            </label>
+          )}
+          {options.map((option) => (
+            <label key={option} className={`${row} ${option === whole ? "border-t border-line" : ""}`}>
+              <input
+                type="checkbox"
+                checked={chosen.includes(option)}
+                onChange={() => toggle(option)}
+                className="size-4 accent-accent"
+              />
+              {option === whole ? `All of ${option}` : option}
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
 }
 
 export function ErrorNote({ children }: { children?: ReactNode }) {

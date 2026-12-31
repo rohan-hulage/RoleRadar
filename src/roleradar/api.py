@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -48,12 +48,12 @@ from roleradar.models import (
     ScoreCard,
 )
 from roleradar.pay import PayReport, PayReports
-from roleradar.places import cities_in, city_name, place_rank
+from roleradar.places import cities_in, city_name, in_india, place_rank
 from roleradar.profile import from_resumes, with_resume
 from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
-from roleradar.site_links import SiteLink, site_links
+from roleradar.site_links import SiteLink, site_links, site_places
 from roleradar.sources import Collected, adzuna_key
 from roleradar.sources.boards import HIRING_SYSTEMS
 from roleradar.sources.companies import INDIA
@@ -117,6 +117,7 @@ class JobRow(Match):
 class JobsView(BaseModel):
     titles: list[str]
     places: list[str]
+    site_places: list[str]  # The places you can choose for a search on other sites.
     has_resume: bool
     missing_files: list[str]  # Resumes added before files were kept. Forms need the file.
     your_years: float | None
@@ -594,6 +595,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         return JobsView(
             titles=preferences.titles,
             places=[city_name(place) for place in preferences.locations],
+            site_places=site_places(preferences.locations),
             only_places=preferences.only_places,
             has_resume=bool(resumes),
             missing_files=[r.name for r in resumes if not services.settings.resume_file(r.name)],
@@ -608,9 +610,9 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         )
 
     @app.get("/api/site-links")
-    def links(title: str, place: str) -> list[SiteLink]:
+    def links(title: Annotated[list[str], Query(max_length=50)], place: Annotated[list[str], Query(max_length=50)]) -> list[SiteLink]:
         """Searches on sites that the agent may not search. You open them yourself."""
-        return site_links(title, place, services.autopilot().years)
+        return site_links(title, place, services.autopilot().years, in_india(services.preferences().locations))
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> JobView:

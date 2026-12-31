@@ -52,17 +52,17 @@ Alert emails are explained in [EMAIL.md](EMAIL.md). If you apply on one of these
 
 ## Searches that you open yourself
 
-The Jobs page has a button each for Naukri, LinkedIn, Indeed and Instahyre. It is a plain link that opens the site's own search in
-your browser. The app does not open it or read the result, so these jobs are not added to your list.
+On the Jobs page you tick roles and places, and get links to Naukri, LinkedIn, Indeed and Instahyre. They are plain links that open
+the site's own search in your browser. The app does not open them or read the results, so these jobs are not added to your list.
 
-| Site | Filters in the link |
-|---|---|
-| Naukri | Title, city, experience, last 30 days, newest first |
-| LinkedIn | Title, city, last 7 days. It ignores experience, and does not strictly sort by date |
-| Indeed | Title, city, last 14 days, newest first. It has no filter for years |
-| Instahyre | Title, city, experience. No filter by date was found |
+| Site | Filters in the link | Links you get |
+|---|---|---|
+| Naukri | Role, place, experience, last 30 days, newest first | One for all roles and cities, and one for remote |
+| LinkedIn | Role, place, last 7 days. It ignores experience, and does not strictly sort by date | One for all roles and cities, and one for remote |
+| Indeed | Role, place, last 14 days, newest first. It has no filter for years | One for each place, with all roles |
+| Instahyre | Role, place, experience. No filter by date was found | One for everything |
 
-Checked in a browser on 30 December 2026. The sites do not document these links, so they can change.
+Checked in a browser on 30 and 31 December 2026. The sites do not document these links, so they can change.
 
 ## Adding Adzuna
 

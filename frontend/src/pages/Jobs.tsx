@@ -4,7 +4,7 @@ import { api, isActive, type Job, type JobsView, type Run, type SiteLink } from 
 import { EmailNews, EmailPermission } from "../email";
 import { useAction, useApi, useStartRun } from "../hooks";
 import { Welcome } from "./Welcome";
-import { Button, buttonStyle, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
+import { Button, buttonStyle, Choices, daysSince, Empty, ErrorNote, Loading, Notice, Page, plural, showDate, showTime, SourceLink } from "../ui";
 
 const WORKING: Record<string, string> = {
   search: "The job agent is looking for jobs.",
@@ -84,7 +84,7 @@ export function Jobs() {
           </Link>
         </Notice>
       ))}
-      {data && data.titles.length > 0 && data.places.length > 0 && <OtherSites titles={data.titles} places={data.places} />}
+      {data && data.titles.length > 0 && data.places.length > 0 && <OtherSites titles={data.titles} places={data.site_places} />}
       {data && <List view={data} onChange={reload} />}
     </Page>
   );
@@ -92,44 +92,67 @@ export function Jobs() {
 
 /** Sites that the agent may not search. A click opens their own search, already filtered. */
 function OtherSites({ titles, places }: { titles: string[]; places: string[] }) {
-  const [chosenTitle, setTitle] = useState("");
-  const [chosenPlace, setPlace] = useState("");
-  const title = titles.includes(chosenTitle) ? chosenTitle : (titles[0] ?? ""); // Settings may have changed since.
-  const place = places.includes(chosenPlace) ? chosenPlace : (places[0] ?? "");
-  const links = useApi<SiteLink[]>(`/site-links?${new URLSearchParams({ title, place })}`);
-  const byYears = links.data?.filter(({ filters }) => filters.some((text) => text.includes("experience"))).map(({ site }) => site) ?? [];
+  const [chosenTitles, setTitles] = useState(titles.slice(0, 1));
+  const [chosenPlaces, setPlaces] = useState(places.slice(0, 1));
+  const [open, setOpen] = useState<string>();
+  const roles = titles.filter((title) => chosenTitles.includes(title)); // Settings may have changed since.
+  const where = places.filter((place) => chosenPlaces.includes(place));
+  const ready = roles.length > 0 && where.length > 0;
+  const query = new URLSearchParams([...roles.map((title) => ["title", title]), ...where.map((place) => ["place", place])]);
+  const links = useApi<SiteLink[]>(ready ? `/site-links?${query}` : null);
+  const sites = Object.entries(Object.groupBy(links.data ?? [], ({ site }) => site)) as [string, SiteLink[]][];
+  const list = sites.find(([site, searches]) => site === open && searches.length > 1);
+  const byYears = sites.filter(([, [first]]) => first?.filters.some((text) => text.includes("experience"))).map(([site]) => site);
   return (
     <section aria-labelledby="other-sites" className="space-y-3 rounded-lg border border-line bg-surface px-5 py-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <h2 id="other-sites" className="text-base font-semibold">
           Search other sites
         </h2>
-        <select aria-label="Job title" value={title} onChange={(e) => setTitle(e.target.value)} className="field w-auto">
-          {titles.map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        <select aria-label="City" value={place} onChange={(e) => setPlace(e.target.value)} className="field w-auto">
-          {places.map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
+        <Choices name="Roles" all="All roles" options={titles} chosen={roles} onChange={setTitles} />
+        <Choices name="Places" all="All places" options={places} whole="India" chosen={where} onChange={setPlaces} />
       </div>
       <ErrorNote>{links.error}</ErrorNote>
+      {!ready && <p>Choose at least one role and one place.</p>}
       <ul className="flex flex-wrap gap-3">
-        {links.data?.map(({ site, url, filters }) => (
+        {sites.map(([site, searches]) => (
           <li key={site}>
-            <a href={url} target="_blank" rel="noopener noreferrer" title={`Filtered by ${filters.join(", ")}`} className={buttonStyle()}>
-              {site}
-            </a>
+            {searches.length === 1 ? (
+              <SearchLink link={searches[0]!}>{site}</SearchLink>
+            ) : (
+              <Button aria-expanded={list?.[0] === site} onClick={() => setOpen(open === site ? undefined : site)}>
+                {site}: {searches.length} searches
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      {list && (
+        <div className="space-y-3 border-t border-line pt-3">
+          <h3 className="font-medium">Open on {list[0]}</h3>
+          <ul className="-mx-1 flex max-h-72 flex-wrap gap-2 overflow-y-auto p-1">
+            {list[1].map((link) => (
+              <li key={link.search}>
+                <SearchLink link={link}>{link.search}</SearchLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="text-muted">
-        The agent may not search these sites, so they open in your browser, filtered by title and city.
+        The agent may not search these sites, so they open in your browser, filtered by role and place.
         {byYears.length > 0 && ` ${byYears.join(" and ")} also ${byYears.length > 1 ? "use" : "uses"} your experience.`}
+        {sites.some(([, searches]) => searches.length > 1) && " Some sites cannot take all your places in one link, so they get more."}
       </p>
     </section>
+  );
+}
+
+function SearchLink({ link, children }: { link: SiteLink; children: string }) {
+  return (
+    <a href={link.url} target="_blank" rel="noopener noreferrer" title={`Filtered by ${link.filters.join(", ")}`} className={buttonStyle()}>
+      {children}
+    </a>
   );
 }
 

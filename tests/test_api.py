@@ -139,6 +139,15 @@ def test_searches_on_other_sites_use_your_experience(ready):
     assert f"experience={round(years)}&" in links[0]["url"] and "chennai" in links[0]["url"]
 
 
+def test_you_can_search_other_sites_for_several_roles_and_places(ready):
+    places = ready.get("/api/jobs").json()["site_places"]
+    assert places[-2:] == ["Remote", "India"]
+    chosen = {"title": ["Cloud Engineer", "Data Engineer"], "place": ["Chennai", "Remote"]}
+    sites = [link["site"] for link in ready.get("/api/site-links", params=chosen).json()]
+    assert {site: sites.count(site) for site in sites} == {"Naukri": 2, "LinkedIn": 2, "Indeed": 2, "Instahyre": 1}
+    assert ready.get("/api/site-links", params={"title": "Cloud Engineer"}).status_code == 422
+
+
 def test_the_newest_jobs_come_first(client, monkeypatch):
     day = lambda ago: date.today() - timedelta(days=ago)  # noqa: E731
     dates = {"Old": {"posted_on": day(9)}, "New": {"posted_on": day(0)}, "Alert": {"emailed_on": day(3)}, "Unknown": {}}
