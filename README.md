@@ -91,6 +91,7 @@ Copy `.env.example` to `.env` for keys and settings, and never commit `.env`.
 | Jobs from Naukri, LinkedIn, Indeed, Cutshort and similar sites | Their job alert emails, and Gmail or `.eml` files | [EMAIL.md](docs/EMAIL.md) |
 | Application status from your emails | Gmail, read-only | [EMAIL.md](docs/EMAIL.md) |
 | More jobs in Indian cities | A free Adzuna key | [SOURCES.md](docs/SOURCES.md) |
+| An agent that works while your computer is off | A small Linux server. Prepared, not tried on a real one yet | [SERVER.md](docs/SERVER.md) |
 
 Without Claude, jobs are read with simple rules, so scores are rougher.
 

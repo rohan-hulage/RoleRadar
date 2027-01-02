@@ -433,8 +433,18 @@ function TextButton(props: { label: string; disabled: boolean; onClick: () => vo
   );
 }
 
+/** To the open form, if the agent runs on a computer without a screen. Otherwise its Chrome window is in front of you. */
+export function FormLink({ to }: { to: string }) {
+  return (
+    <a href={to} target="_blank" rel="noopener" className={buttonStyle("main")}>
+      Go to the form
+    </a>
+  );
+}
+
 function FormButton({ job }: { job: Job }) {
   const form = useStartRun();
+  if (job.form?.window) return <FormLink to={job.form.window} />;
   if (job.agent !== "yours" || !job.can_fill || job.form?.open) return null;
   return (
     <div className="space-y-2">
@@ -458,7 +468,7 @@ export function FormQuestions({ job, onSaved }: { job: Job; onSaved: () => void 
   const questions = job.form?.questions ?? [];
   if (!questions.length) return null;
   const left = `${plural(questions.length, "question")} left`;
-  if (job.form?.open) return <p className="text-sm">{left}. Answer in the Chrome window.</p>;
+  if (job.form?.open) return <p className="text-sm">{left}. Answer in the {job.form.window ? "form" : "Chrome window"}.</p>;
   return (
     <details className="text-sm">
       <summary className="cursor-pointer text-accent underline underline-offset-2">{left}. Answer here</summary>

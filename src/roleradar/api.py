@@ -1,19 +1,27 @@
 """The web API. It runs on this computer only."""
 
+import asyncio
 import os
 import shutil
 import tempfile
 import threading
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -52,6 +60,7 @@ from roleradar.places import cities_in, city_name, in_india, place_rank
 from roleradar.profile import from_resumes, with_resume
 from roleradar.resume import load_resume
 from roleradar.schedule import PERIODS, RETRY_AFTER, Scheduler, is_due
+from roleradar.screen import VIEWER, Screens
 from roleradar.settings import AppSettings, SettingsStore, job_inputs
 from roleradar.site_links import SiteLink, site_links, site_places
 from roleradar.sources import Collected, adzuna_key
@@ -101,6 +110,7 @@ class FormLeft(BaseModel):
     open: bool  # In Chrome, right now.
     started: bool  # You opened it, and what you typed is saved.
     questions: list[Question]  # What it still needs from you.
+    window: str | None  # The page that shows the form, on a computer without a screen.
 
 
 class JobRow(Match):
@@ -222,6 +232,7 @@ class Services:
             Gmail(folder), self.settings, config_dir, self.applications, self.log, self.runner, self.score_alert_jobs
         )
         self._stopping = threading.Event()
+        self.screens = Screens()
 
     # ----- Reading -----
 
@@ -259,7 +270,11 @@ class Services:
         is_open = attempt.state == "trying"
         if attempt.state == "pressed" or (is_open and not attempt.by_you) or not (questions or attempt.by_you):
             return None
-        return FormLeft(open=is_open, started=attempt.by_you, questions=questions)
+        window = self.form_window(attempt.job_id) if is_open else None
+        return FormLeft(open=is_open, started=attempt.by_you, questions=questions, window=window)
+
+    def form_window(self, job_id: str | None) -> str | None:
+        return f"/form/{job_id}" if job_id and self.screens.find(job_id) else None
 
     def answers_for(self, company: str = "", match: Match | None = None, draft: dict[str, str] | None = None) -> Answers:
         """What the agent answers on the forms of a company. Claude is not asked."""
@@ -499,7 +514,8 @@ class Services:
         def work(report: Report) -> tuple[str, str | None]:
             resume, file = chosen
             answers = self.thinking_answers(match, resume, report, drafts=True)
-            return Applicant(self.applications, report).open_for_you(match, address, answers, file, self._stopping).note, match.job_id
+            applicant = Applicant(self.applications, report)
+            return applicant.open_for_you(match, address, answers, file, self._stopping, self.screens).note, match.job_id
 
         return self.runner.start("form", f"Your form: {match.title} at {match.company}", work, match.job_id)
 
@@ -518,6 +534,7 @@ class Services:
 
     def close(self) -> None:
         self._stopping.set()  # Ends any wait for you in an application form.
+        self.screens.close_all()
         self.runner.close()
         for connection in self._connections:
             connection.close()
@@ -551,13 +568,17 @@ def create_app(folder: Path | None = None, config_dir: Path | None = None, sched
     return app
 
 
+def _is_ours(connection: Request | WebSocket) -> bool:
+    allowed = LOCAL_HOSTS | set(filter(None, os.environ.get("ROLERADAR_ALLOWED_HOSTS", "").split(",")))
+    origin = connection.headers.get("origin")
+    return connection.url.hostname in allowed and (not origin or urlsplit(origin).hostname in allowed)
+
+
 def _add_guards(app: FastAPI) -> None:
     @app.middleware("http")
     async def only_this_app(request: Request, call_next):
         """Other websites open in the same browser must not be able to read or change anything here."""
-        allowed = LOCAL_HOSTS | set(filter(None, os.environ.get("ROLERADAR_ALLOWED_HOSTS", "").split(",")))
-        origin = request.headers.get("origin")
-        if request.url.hostname not in allowed or (origin and urlsplit(origin).hostname not in allowed):
+        if not _is_ours(request):
             return JSONResponse({"detail": "This address is not allowed to use RoleRadar."}, status_code=403)
         return await call_next(request)
 
@@ -639,6 +660,21 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
         """Open the filled-in form in a window on this computer, for you to send."""
         return services.start_form(services.match(job_id))
 
+    @app.delete("/api/jobs/{job_id}/form", status_code=204)
+    def close_form(job_id: str) -> None:
+        """Close the form for now, on a computer without a screen. What you typed is kept."""
+        if screen := services.screens.find(job_id):
+            screen.closed.set()
+
+    @app.websocket("/api/jobs/{job_id}/form/screen")
+    async def form_screen(socket: WebSocket, job_id: str) -> None:
+        """Carries the picture of the form to your browser, and your clicks and typing back."""
+        screen = services.screens.find(job_id)
+        if not _is_ours(socket) or screen is None:
+            await socket.close()
+            return
+        await _connect(socket, screen.socket)
+
     @app.put("/api/jobs/{job_id}/answers", status_code=204)
     def answer_form(job_id: str, changed: dict[str, str]) -> None:
         """Answers to what the form of this job still needs."""
@@ -683,7 +719,7 @@ def _add_job_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/runs/{run_id}")
     def run(run_id: str) -> Run:
         if found := services.log.get(run_id):
-            return found
+            return found.model_copy(update={"window": services.form_window(found.job_id)})
         raise HTTPException(404, "There is no such run.")
 
 
@@ -905,8 +941,39 @@ def _read_upload(name: str, content: bytes) -> Resume:
             raise HTTPException(422, str(error).replace(path.name, name)) from error
 
 
+async def _connect(socket: WebSocket, screen: Path) -> None:
+    """Passes everything on in both directions, until one side ends."""
+    reader, writer = await asyncio.open_unix_connection(screen)
+    await socket.accept()
+
+    ended = (WebSocketDisconnect, RuntimeError, OSError)  # You closed the page, or the form is done.
+
+    async def show() -> None:
+        with suppress(*ended):
+            while data := await reader.read(65536):
+                await socket.send_bytes(data)
+
+    async def control() -> None:
+        with suppress(*ended):
+            async for data in socket.iter_bytes():
+                writer.write(data)
+                await writer.drain()
+
+    ways = [asyncio.create_task(show()), asyncio.create_task(control())]
+    try:
+        await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        writer.close()
+        for way in ways:
+            way.cancel()
+    with suppress(*ended):
+        await socket.close()
+
+
 def _serve_frontend(app: FastAPI) -> None:
     """Serve the built React app. Unknown pages get index.html, because React handles them."""
+    if VIEWER.is_dir():
+        app.mount("/novnc", StaticFiles(directory=VIEWER))
     app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"))
 
     @app.get("/{path:path}", include_in_schema=False)

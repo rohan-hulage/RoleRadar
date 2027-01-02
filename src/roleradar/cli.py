@@ -1,6 +1,7 @@
 """The commands. The messages use plain letters only, because some Windows consoles cannot show others."""
 
 import argparse
+import os
 import shutil
 import sys
 import time
@@ -78,7 +79,9 @@ def serve(folder: Path, port: int, in_background: bool = False) -> int:
         if background.port_is_taken(port):
             raise BackgroundError(f"Another program already uses port {port}. Try: roleradar serve --port {port + 1}")
         app = create_app(folder)
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        # Only this computer can open it, because it has no password. In a container the address is the container's own.
+        host = os.environ.get("ROLERADAR_HOST", "127.0.0.1")
+        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
         app.state.stop = lambda: setattr(server, "should_exit", True)
         print(f"RoleRadar is at http://localhost:{port}  (press Ctrl+C to stop)")
         try:

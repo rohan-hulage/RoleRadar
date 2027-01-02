@@ -279,6 +279,7 @@ class Run(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     events: list[RunEvent] = []
+    window: str | None = None  # The page that shows the form, on a computer without a screen.
 
     @computed_field
     @property

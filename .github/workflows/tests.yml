@@ -15,19 +15,16 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.part }} (${{ matrix.system }})
+    name: ${{ matrix.parts }} (${{ matrix.system }})
     strategy:
       fail-fast: false
       matrix:
-        system: [windows-latest, macos-latest]
-        part: [general, forms, install]
         include:
-          - part: general
-            command: uv run --locked pytest -q --tb=short --ignore=tests/test_apply.py
-          - part: forms # In Chrome, which these computers have.
-            command: uv run --locked pytest -q --tb=short tests/test_apply.py
-          - part: install
-            command: uv run --no-project python scripts/check_install.py
+          - { system: windows-latest, parts: general }
+          - { system: windows-latest, parts: forms }
+          - { system: windows-latest, parts: install }
+          # One after the other on one computer, because GitHub often has no second Mac free.
+          - { system: macos-latest, parts: general forms install }
     runs-on: ${{ matrix.system }}
     timeout-minutes: 25
     defaults:
@@ -48,7 +45,14 @@ jobs:
           npm --prefix frontend ci
           npm --prefix frontend run build
       - name: Test
-        run: ${{ matrix.command }} 2>&1 | tee result.txt
+        run: |
+          for part in ${{ matrix.parts }}; do
+            case $part in
+              general) uv run --locked pytest -q --tb=short --ignore=tests/test_apply.py ;;
+              forms) uv run --locked pytest -q --tb=short tests/test_apply.py ;; # In Chrome, which these computers have.
+              install) uv run --no-project python scripts/check_install.py ;;
+            esac
+          done 2>&1 | tee result.txt
       - name: Show what failed on the summary page
         if: failure()
         run: | # GitHub cuts a message after about 4000 letters, so the end of the output is shown in three.

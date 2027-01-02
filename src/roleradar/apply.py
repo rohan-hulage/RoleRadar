@@ -1,9 +1,10 @@
-"""Fills in a public application form in a Chrome window on your computer.
+"""Fills in a public application form in a Chrome window.
 
 It uses a fresh window with none of your sign-ins. It does not hide that it is automated, and never
 answers a bot check. A form that has one is left for you to send.
 """
 
+import os
 import re
 import threading
 import time
@@ -21,6 +22,7 @@ from pydantic import BaseModel
 
 from roleradar.choices import is_one_time, plain
 from roleradar.models import Question
+from roleradar.screen import HEIGHT, WIDTH
 
 SEARCH_LIST_SECONDS = 3
 LEFT_ALONE_SECONDS = 3 * 60 * 60  # A window you do not touch is closed after this. What you typed is kept.
@@ -332,14 +334,16 @@ def open_for_you(
     keep: Callable[[dict[str, str], Outcome], None] = lambda typed, left: None,
     hidden: bool = False,
     wait_seconds: float = LEFT_ALONE_SECONDS,
+    display: str | None = None,
 ) -> Outcome:
     """Fill in what is known in a window you can see, then wait for you to finish the form and press Submit.
 
     `typed` is what you typed in this form before, by the key of the question. `keep` is given it again after each change,
-    with what is left to answer. So nothing is lost if the window closes.
+    with what is left to answer. So nothing is lost if the window closes. `display` is the screen to use, if this computer
+    has none of its own.
     """
     typed = dict(typed or {})
-    with _open(address, hidden) as page:
+    with _open(address, hidden, display) as page:
         form = _open_form(page)
         already_said = _confirmations(page)
         form.tell("The agent is filling in this form. Please wait.")
@@ -395,10 +399,11 @@ def open_for_you(
 
 
 @contextmanager
-def _open(address: str, hidden: bool) -> Iterator[Page]:
+def _open(address: str, hidden: bool, display: str | None = None) -> Iterator[Page]:
+    place = {"env": os.environ | {"DISPLAY": display}, "args": ["--window-position=0,0", f"--window-size={WIDTH},{HEIGHT}"]} if display else {}
     with sync_playwright() as playwright:
         try:
-            browser = playwright.chromium.launch(channel="chrome", headless=hidden)
+            browser = playwright.chromium.launch(channel="chrome", headless=hidden, **place)
         except BrowserError as error:
             raise ChromeMissing("Google Chrome could not be opened. Install it, then try again.") from error
         page = browser.new_page() if hidden else browser.new_page(no_viewport=True)

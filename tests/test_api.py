@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from roleradar import api, workflow
+from roleradar import api, screen, workflow
 from roleradar.activity import RunLog, Runner
 from roleradar.api import create_app
 from roleradar.applications import Applications
@@ -38,6 +38,7 @@ def client(tmp_path, monkeypatch):
     config = tmp_path / "config"
     config.mkdir()
     monkeypatch.setattr(api, "look_up", lambda names, *_: {name: None for name in names})
+    monkeypatch.setattr(screen, "is_needed", lambda: False)  # As on a Mac, also when the tests run on a server.
     # No test may open Chrome or reach a real form by accident.
     def no_chrome(*_, **__):
         raise ChromeMissing("No Chrome in this test.")
@@ -373,7 +374,7 @@ def agent(monkeypatch):
     """Stand in for Chrome. `outcomes` maps a form's address to what happens there."""
 
     def run(kind):
-        def fill(address, answers, file, report, last, typed=None, keep=None):
+        def fill(address, answers, file, report, last, typed=None, keep=None, display=None):
             agent.calls.append((kind, address, answers.get(Question(text="Email")), file.read_bytes() == BACKEND))
             answers.prepare(agent.questions)
             agent.answers = [answers.get(question) for question in agent.questions]
@@ -381,6 +382,9 @@ def agent(monkeypatch):
             if keep:
                 agent.typed = typed
                 keep(typed | agent.you_type, outcome)
+                agent.display = display
+                if display:
+                    last.wait(5)  # Until you close the form on its page.
                 agent.window_open.wait(5)
             if kind == "alone" and getattr(outcome, "pressed_submit", False):
                 last()
@@ -390,7 +394,7 @@ def agent(monkeypatch):
 
         return fill
 
-    agent = SimpleNamespace(calls=[], outcomes={}, questions=[], answers=[], typed=None, you_type={}, window_open=Event())
+    agent = SimpleNamespace(calls=[], outcomes={}, questions=[], answers=[], typed=None, display=None, you_type={}, window_open=Event())
     agent.window_open.set()  # Until a test clears it, you close the window at once.
     monkeypatch.setattr(workflow, "apply_alone", run("alone"))
     monkeypatch.setattr(workflow, "open_for_you", run("for you"))
@@ -472,7 +476,7 @@ def test_a_form_you_started_waits_for_you_with_what_you_typed(ready, agent):
 
     answers = {"Notice period": "30 days", "Why Quill?": "I like birds.", "Other": " "}
     assert ready.put(f"/api/jobs/{job_id}/answers", json=answers).status_code == 204
-    assert jobs(ready)["Quill"]["form"] == {"open": False, "started": True, "questions": []}
+    assert jobs(ready)["Quill"]["form"] == {"open": False, "started": True, "questions": [], "window": None}
     assert ready.get("/api/answers").json()["saved"] == {"Notice period": "30 days"}  # The text is for this job only.
     assert ready.app.state.services.start_applying() is None  # You opened it, so only you send it.
 

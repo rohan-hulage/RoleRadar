@@ -35,6 +35,7 @@ from roleradar.matches import Matches
 from roleradar.models import JobState, Match, Preferences, RawJob, SourcesConfig
 from roleradar.pay import PayReports
 from roleradar.resume import ResumeError
+from roleradar.screen import ScreenError, Screens
 from roleradar.sources import Collected, collect_jobs
 from roleradar.sources.finder import COMPANY_LISTS, companies_in, company_dates
 from roleradar.sources.http import SourceError
@@ -52,7 +53,7 @@ class WorkflowError(Exception):
 
 
 SEARCHES_AT_ONCE = 3  # Salaries looked up at the same time.
-KNOWN_ERRORS = (WorkflowError, LLMError, ConfigError, ResumeError, SourceError, ApplyError)
+KNOWN_ERRORS = (WorkflowError, LLMError, ConfigError, ResumeError, SourceError, ApplyError, ScreenError)
 
 
 class SearchSummary(BaseModel):
@@ -295,7 +296,7 @@ class Applicant:
         self._finish(match, attempt, outcome, "agent")
         return outcome
 
-    def open_for_you(self, match: Match, address: str, answers: Answers, file: Path, stop: threading.Event) -> Outcome:
+    def open_for_you(self, match: Match, address: str, answers: Answers, file: Path, stop: threading.Event, screens: Screens) -> Outcome:
         """Fill in the form in a window, for you to check and send.
 
         What you type is saved as you go, and filled in again if you open the form later. Once you have sent it, your
@@ -313,8 +314,11 @@ class Applicant:
 
         try:
             typed = self._applications.draft(match.job_id, match.url)
-            outcome = open_for_you(address, answers, file, self._step(match), stop, typed=typed, keep=keep)
-        except ApplyError as error:
+            with screens.open(match.job_id) as screen:
+                place = {"display": screen.display} if screen else {}
+                stop = screen.closed if screen else stop
+                outcome = open_for_you(address, answers, file, self._step(match), stop, typed=typed, keep=keep, **place)
+        except (ApplyError, ScreenError) as error:
             outcome = Outcome(note=str(error), **attempt.model_dump(include=_LEFT))
         except Exception:
             self._applications.save_attempt(attempt.model_copy(update={"state": "yours", "reason": NOT_SENT}))

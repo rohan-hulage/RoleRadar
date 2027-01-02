@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router";
 import { type Agent, type EmailView, isActive, type Run } from "../api";
 import { useApi } from "../hooks";
+import { FormLink } from "./Jobs";
 import { buttonStyle, Empty, ErrorNote, Loading, Page, Section, showTime, words } from "../ui";
 
 const INTAKE = ["collect", "remove_duplicates_and_expired", "shortlist"];
@@ -106,6 +107,11 @@ function RunView({ id }: { id: string }) {
           </p>
         </div>
         {STEPS[run.kind] && <StepList run={run} />}
+        {run.window && (
+          <div className="mt-5">
+            <FormLink to={run.window} />
+          </div>
+        )}
         {run.status === "done" && (
           <div className="mt-5 flex flex-wrap gap-2">
             {["search", "sources", "alerts", "alert jobs", "import", "apply", "form"].includes(run.kind) && (

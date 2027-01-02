@@ -49,6 +49,7 @@ def main() -> None:
         for mark, value in values.items():
             text = text.replace(mark, value)
         (RELEASE / name).write_text(text, encoding="utf-8", newline="\n")
+    shutil.copy(PROJECT / "server/Dockerfile", RELEASE)  # For a server. See docs/SERVER.md.
     print(f"RoleRadar {values['@VERSION@']} in {RELEASE}:", *sorted(file.name for file in RELEASE.iterdir()), sep="\n  ")
 
 

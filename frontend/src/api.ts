@@ -37,6 +37,8 @@ export interface FormLeft {
   /** You opened it, and what you typed is saved. */
   started: boolean;
   questions: { text: string; options: string[]; kind: "text" | "long" | "choice" | "tick" }[];
+  /** The page that shows the open form, if the agent runs on a computer without a screen. */
+  window: string | null;
 }
 /** Pay reported on the web. Without an amount, nothing reliable was found. */
 export interface PayReport {
@@ -143,6 +145,8 @@ export interface Run {
   started_at: string;
   finished_at: string | null;
   events: { at: string; step: string; detail: string; job: string | null }[];
+  /** The page that shows the open form, if the agent runs on a computer without a screen. */
+  window: string | null;
 }
 export const isActive = (run: Run) => run.status === "queued" || run.status === "running";
 

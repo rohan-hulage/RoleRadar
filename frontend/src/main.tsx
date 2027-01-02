@@ -4,6 +4,7 @@ import { BrowserRouter, NavLink, Outlet, Route, Routes } from "react-router";
 import "./index.css";
 import { Activity } from "./pages/Activity";
 import { Applications } from "./pages/Applications";
+import { FormWindow } from "./pages/FormWindow";
 import { JobDetails } from "./pages/JobDetails";
 import { Jobs } from "./pages/Jobs";
 import { Settings } from "./pages/Settings";
@@ -49,6 +50,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       <Routes>
+        <Route path="form/:id" element={<FormWindow />} />
         <Route element={<Layout />}>
           <Route index element={<Jobs />} />
           <Route path="jobs/:id" element={<JobDetails />} />
